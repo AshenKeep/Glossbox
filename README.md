@@ -75,24 +75,28 @@ to be installed.
 
 ## Builds and releases (GitHub Actions)
 
-`.github/workflows/build.yml` runs on GitHub. It works like this:
+`.github/workflows/build.yml` runs on GitHub. **Releases are automatic:** the
+version number in `pyproject.toml` is the trigger, and there is nothing to tag
+by hand.
 
 | You do | GitHub Actions does | Image tag published |
 |---|---|---|
-| Push any commit | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:sha-<short commit>` |
-| Push a version tag `v0.1.2` | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:0.1.2` (plus the `sha-` tag) |
+| Push any commit, any branch | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:sha-<short commit>` |
+| Push to `main` with a **new** version in `pyproject.toml` | lint, tests, build, then creates the `v<version>` git tag and a GitHub Release (notes taken from `CHANGELOG.md`) | `ghcr.io/ashenkeep/glossbox:<version>` plus the `sha-` tag |
+| Push to `main` with an already-released version | lint, tests, then build | only the `sha-` tag; the version image is never overwritten |
 | Open a pull request | lint, tests and a test build | nothing is published |
 
 No floating tags (`latest`, `main`) are published, so compose files always pin
 an exact version.
 
+- **Each release** bumps the version in `pyproject.toml` and
+  `src/glossbox/__init__.py`, adds a `CHANGELOG.md` section, and updates the
+  `image:` tag in `docker-compose.yml`. The tests fail the build if any of
+  these disagree, so a mismatched release can't be published.
 - **To test one specific commit,** set the compose `image:` to its `sha-` tag.
   The tag is shown in the Actions run and on the repo's Packages page.
-- **To release,** create a tag named `v` plus the version (for example `v0.1.2`)
-  on the commit you want, and push the tag. In GitHub Desktop this is
-  *History → right-click the commit → Create Tag*, then *Push origin*.
-- The workflow logs in with the repository's built-in `GITHUB_TOKEN`. No extra
-  secrets need setting up.
+- The workflow uses the repository's built-in `GITHUB_TOKEN`. No extra secrets
+  need setting up. A tag created by that token does not start a second build.
 
 ### Pulling a private image
 

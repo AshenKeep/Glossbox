@@ -70,6 +70,7 @@ The `meta_source` column records where an item's metadata came from
 GitHub Actions (`.github/workflows/build.yml`) runs the linter and tests, then
 builds the image and publishes it to `ghcr.io/ashenkeep/glossbox`:
 - a `sha-<commit>` tag for every push,
-- a `<version>` tag for every `v*` git tag.
+- a `<version>` tag, the git tag `v<version>` and a GitHub Release when `main`
+  receives a version number (in `pyproject.toml`) that hasn't been released yet.
 
 Servers only ever pull a pinned tag.

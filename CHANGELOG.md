@@ -4,6 +4,26 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-04
+
+### Changed
+- **Releases are automatic.** Pushing to `main` with a new version number in
+  `pyproject.toml` now publishes `ghcr.io/ashenkeep/glossbox:<version>`,
+  creates the `v<version>` git tag, and creates a GitHub Release with this
+  CHANGELOG section as its notes. No manual tagging is needed.
+- Version images are never overwritten. Later pushes with the same version
+  only publish `sha-` tags.
+- Builds no longer trigger on pushed tags; the version in `pyproject.toml` is
+  the only release trigger.
+
+### Added
+- Tests that fail the build if the version in `pyproject.toml`, the package,
+  `CHANGELOG.md` and `docker-compose.yml` disagree.
+
+### Notes
+- 0.1.2 was never published as a version image because its tag was never
+  pushed. Its changes (log files, scan reports, Logs page) are in 0.1.3.
+
 ## [0.1.2] - 2026-12-04
 
 ### Added
