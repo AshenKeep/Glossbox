@@ -14,6 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     GLOSSBOX_CONFIG_DIR=/config \
+    GLOSSBOX_LOG_DIR=/logs \
     GLOSSBOX_PORT=8080
 
 # libarchive13t64: reads CBR / CB7 / CBT archives
@@ -28,8 +29,8 @@ ARG APP_UID=1000
 ARG APP_GID=1000
 RUN groupadd --gid "${APP_GID}" glossbox \
     && useradd --uid "${APP_UID}" --gid "${APP_GID}" --no-create-home --shell /usr/sbin/nologin glossbox \
-    && mkdir -p /config \
-    && chown glossbox:glossbox /config
+    && mkdir -p /config /logs \
+    && chown glossbox:glossbox /config /logs
 
 WORKDIR /app
 COPY requirements.txt .

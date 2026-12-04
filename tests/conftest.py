@@ -113,4 +113,5 @@ def settings(tmp_path: Path, library: Path) -> Settings:
         scan_on_start=False,
         scan_interval_minutes=0,
         cover_width=200,
+        log_dir=tmp_path / "logs",
     )

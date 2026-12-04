@@ -4,6 +4,32 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-04
+
+### Added
+- Log files in a mountable `/logs` folder (`GLOSSBOX_LOG_DIR`):
+  - `glossbox.log` uses readable, aligned lines with a component label
+    (APP, SCAN, WEB). It rotates daily at midnight UTC.
+  - Scan reports in `scans/`, one per scan that changed something or hit
+    errors, listing every failed file with a plain-English reason, the
+    technical detail and the file size.
+  - Old files are removed after `GLOSSBOX_LOG_RETENTION_DAYS` (default 14).
+- **Logs** page (`/logs`): read any log or report in the browser, filter to
+  warnings and errors, download one file, or download everything as a zip.
+- Plain-English explanations of read errors, shown in the logs, the scan
+  reports and the status page's error table.
+- The scan summary line now includes the duration, for example
+  `Comics finished: 15,657 added, ... 16 errors (3m 20s)`.
+- Navigation bar (Status, Logs, API docs) on the web pages.
+
+### Changed
+- Docker health checks and cover-image requests are no longer written to the
+  log.
+- Debug chatter from the image and archive libraries (Pillow, pypdfium2,
+  libarchive) is filtered out, even with `GLOSSBOX_LOG_LEVEL=debug`.
+- `docker-compose.yml` mounts `./logs` to `/logs`. Create the folder before
+  the first start (`mkdir logs`) so the app (uid 1000) can write to it.
+
 ## [0.1.1] - 2026-12-04
 
 ### Added

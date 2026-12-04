@@ -34,7 +34,10 @@ will also handle downloads, to replace Pressarr.
 - Rescans are quick: unchanged files (same size and modified time) are skipped.
 - Covers are stored as small JPEG thumbnails under `/config/covers`.
 - Status page at `/`: library counts, last scan results, recently added
-  covers, files that failed to read, and a **Scan now** button.
+  covers, files that failed to read (with a plain-English reason), and a
+  **Scan now** button.
+- Readable log files and per-scan reports, viewable and downloadable from
+  the **Logs** page (see [Logs](#logs)).
 - **Never writes to your library.** The scanner opens files read-only, and the
   example compose file mounts the shares read-only as well.
 - Safety checks:
@@ -49,8 +52,10 @@ will also handle downloads, to replace Pressarr.
 The image is published to `ghcr.io/ashenkeep/glossbox` by GitHub Actions, so
 you only pull it. There is no building on your server.
 
-1. Copy the example settings:
-   `cp .env.example .env`
+1. Copy the example settings, and create the logs folder:
+   `cp .env.example .env && mkdir logs`
+   Creating `logs` yourself makes your user (uid 1000) its owner. If Docker
+   creates it, root owns it, and Glossbox cannot write its log files.
 2. Edit `.env` and fill in your NAS address, share paths and a read-only NAS user.
 3. If the GitHub package is private, log in once (see
    [Pulling a private image](#pulling-a-private-image)).
@@ -75,7 +80,7 @@ to be installed.
 | You do | GitHub Actions does | Image tag published |
 |---|---|---|
 | Push any commit | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:sha-<short commit>` |
-| Push a version tag `v0.1.1` | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:0.1.1` (plus the `sha-` tag) |
+| Push a version tag `v0.1.2` | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:0.1.2` (plus the `sha-` tag) |
 | Open a pull request | lint, tests and a test build | nothing is published |
 
 No floating tags (`latest`, `main`) are published, so compose files always pin
@@ -83,7 +88,7 @@ an exact version.
 
 - **To test one specific commit,** set the compose `image:` to its `sha-` tag.
   The tag is shown in the Actions run and on the repo's Packages page.
-- **To release,** create a tag named `v` plus the version (for example `v0.1.1`)
+- **To release,** create a tag named `v` plus the version (for example `v0.1.2`)
   on the commit you want, and push the tag. In GitHub Desktop this is
   *History → right-click the commit → Create Tag*, then *Push origin*.
 - The workflow logs in with the repository's built-in `GITHUB_TOKEN`. No extra
@@ -119,16 +124,44 @@ explanation.
 | `GLOSSBOX_SCAN_ON_START` | `true` | Scan when the app starts |
 | `GLOSSBOX_SCAN_INTERVAL_MINUTES` | `60` | Rescan interval; `0` turns it off |
 | `GLOSSBOX_COVER_WIDTH` | `600` | Cover thumbnail width in pixels (minimum 100) |
+| `GLOSSBOX_LOG_DIR` | `/logs` | Where log files and scan reports are written |
+| `GLOSSBOX_LOG_RETENTION_DAYS` | `14` | Days of log files and scan reports to keep (minimum 1) |
 
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
 from the index; managing libraries moves to the admin page in a later step.
+
+## Logs
+
+Glossbox writes readable logs to the `logs` folder next to your compose file
+(`/logs` inside the container), and shows them on the **Logs** page.
+
+| File | What it holds |
+|---|---|
+| `glossbox.log` | Today's log. A new file starts at midnight UTC; older days are kept as `glossbox.log.YYYY-MM-DD` |
+| `scans/<date>_<time>_<library>.log` | One report for each scan that added, updated or removed files, or hit errors. Every failed file is listed with a plain-English reason and the technical detail |
+
+- Files older than `GLOSSBOX_LOG_RETENTION_DAYS` (default 14) are deleted
+  automatically.
+- Hourly rescans that find nothing new write one line to `glossbox.log` and
+  no report.
+- Docker health checks and cover-image requests are never logged, and
+  image-library chatter is filtered out even at `debug` level.
+- **On the Logs page,** you can read any file, show only warnings and errors,
+  download a single file, or **Download all logs (zip)** for troubleshooting.
+- Keep `GLOSSBOX_LOG_LEVEL` on `info` unless you are chasing a problem.
+- If the folder is missing or not writable, Glossbox logs to the console only,
+  and the Logs page shows a warning.
 
 ## Web page and API (Step 1, read-only, no login)
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/` | Status page (HTML) |
+| GET | `/logs` | Log files and scan reports (HTML) |
+| GET | `/logs/view?file=` | Read a log file or scan report in the browser |
+| GET | `/logs/download?file=` | Download one log file |
+| GET | `/logs/download-all` | Download every log file as one zip |
 | GET | `/healthz` | Health check (used by the Docker `HEALTHCHECK`) |
 | GET | `/api/v1/stats` | Item counts per library, and the last scan of each |
 | GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |

@@ -29,7 +29,11 @@
 | `src/glossbox/formats/` | One reader per file type (pdf, archive, epub) |
 | `src/glossbox/covers.py` | Saves and deletes cover thumbnails |
 | `src/glossbox/app.py` | Web app and the scan scheduler |
-| `src/glossbox/statuspage.py` | The HTML status page at `/` |
+| `src/glossbox/statuspage.py` | The HTML status page at `/`, and the shared page style |
+| `src/glossbox/logpages.py` | The Logs pages: list, view and download log files |
+| `src/glossbox/logsetup.py` | Log format, daily log file, noise filters |
+| `src/glossbox/reports.py` | Writes and prunes the per-scan reports |
+| `src/glossbox/explain.py` | Turns technical read errors into plain English |
 | `src/glossbox/cli.py` | `glossbox serve / scan / stats` |
 
 ## Which metadata wins

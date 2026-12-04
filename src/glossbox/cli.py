@@ -9,13 +9,7 @@ import sys
 
 from glossbox import __version__, db
 from glossbox.config import ConfigError, Settings
-
-
-def _setup_logging(level: str) -> None:
-    logging.basicConfig(
-        level=getattr(logging, level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-    )
+from glossbox.logsetup import setup_logging
 
 
 def _prepare(settings: Settings) -> None:
@@ -38,7 +32,15 @@ def cmd_serve(settings: Settings, _args: argparse.Namespace) -> int:
             "GLOSSBOX_LIBRARIES is empty: nothing will be scanned"
         )
     app = create_app(settings)
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level)
+    # log_config=None: uvicorn uses our logging setup (readable format, log file,
+    # no health-check noise) instead of configuring its own.
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        log_level=settings.log_level,
+        log_config=None,
+    )
     return 0
 
 
@@ -95,7 +97,17 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 78  # EX_CONFIG
-    _setup_logging(settings.log_level)
+    log_file = setup_logging(
+        settings.log_level,
+        settings.log_dir if args.command != "stats" else None,
+        settings.log_retention_days,
+    )
+    logging.getLogger("glossbox").info(
+        "Glossbox %s starting (%s)%s",
+        __version__,
+        args.command,
+        f", logging to {log_file}" if log_file else "",
+    )
 
     commands = {"serve": cmd_serve, "scan": cmd_scan, "stats": cmd_stats}
     return commands[args.command](settings, args)

@@ -12,13 +12,14 @@ Glossbox serves plain HTTP. HTTPS is the job of a reverse proxy in front of it
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from glossbox import __version__, db, statuspage
+from glossbox import __version__, db, logpages, statuspage
 from glossbox.config import Settings
 from glossbox.scanner import Scanner
 
@@ -138,6 +139,39 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             errors=errors,
         )
         return HTMLResponse(page)
+
+    def file_logging_ok() -> bool:
+        return settings.log_dir.is_dir() and os.access(settings.log_dir, os.W_OK)
+
+    @app.get("/logs", response_class=HTMLResponse, include_in_schema=False)
+    def logs_index() -> HTMLResponse:
+        return HTMLResponse(logpages.render_index(settings.log_dir, __version__, file_logging_ok()))
+
+    @app.get("/logs/view", response_class=HTMLResponse, include_in_schema=False)
+    def logs_view(file: str, lines: int = 2000, problems: bool = False) -> HTMLResponse:
+        lines = lines if lines in logpages.TAIL_CHOICES else 2000
+        try:
+            page = logpages.render_view(settings.log_dir, file, __version__, lines, problems)
+        except logpages.LogNotFound:
+            raise HTTPException(status_code=404, detail="log file not found") from None
+        return HTMLResponse(page)
+
+    @app.get("/logs/download", include_in_schema=False)
+    def logs_download(file: str) -> FileResponse:
+        try:
+            path = logpages.resolve(settings.log_dir, file)
+        except logpages.LogNotFound:
+            raise HTTPException(status_code=404, detail="log file not found") from None
+        return FileResponse(path, media_type="text/plain; charset=utf-8", filename=path.name)
+
+    @app.get("/logs/download-all", include_in_schema=False)
+    def logs_download_all() -> Response:
+        data = logpages.build_zip(settings.log_dir)
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{logpages.zip_name()}"'},
+        )
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> Response:

@@ -12,16 +12,19 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from glossbox import db
 from glossbox.config import Settings
 from glossbox.covers import delete_cover, save_cover
+from glossbox.explain import explain
 from glossbox.formats import FormatError, ItemMeta, format_for, read_file
 from glossbox.pathhints import hints_from_path
+from glossbox.reports import prune_reports, write_report
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +59,15 @@ class ScanResult:
     errors: int = 0
     status: str = "ok"
     message: str | None = None
+    started_at: str = ""
+    duration_seconds: float = 0.0
+    # (relative path, technical error, size in bytes) for files that failed to read
+    failures: list[tuple[str, str, int]] = field(default_factory=list)
+    removed_paths: list[str] = field(default_factory=list)
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.added or self.updated or self.removed or self.errors)
 
 
 def merge_meta(embedded: ItemMeta, hints: ItemMeta) -> dict[str, object]:
@@ -81,6 +93,17 @@ def merge_meta(embedded: ItemMeta, hints: ItemMeta) -> dict[str, object]:
         sources.append("path")
     merged["meta_source"] = "+".join(sources) or None
     return merged
+
+
+def format_duration(seconds: float) -> str:
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, secs = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {secs:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes:02d}m"
 
 
 def iter_library_files(root: Path):
@@ -125,7 +148,11 @@ class Scanner:
                     if only_library and lib["name"].lower() != only_library.lower():
                         continue
                     self.current = lib["name"]
-                    results.append(self._scan_library(conn, lib, progress))
+                    result = self._scan_library(conn, lib, progress)
+                    results.append(result)
+                    if result.changed or result.status != "ok":
+                        write_report(self.settings, result, Path(lib["path"]))
+                prune_reports(self.settings)
                 return results
             finally:
                 self.current = None
@@ -139,7 +166,8 @@ class Scanner:
         lib: sqlite3.Row,
         progress: Callable[[str], None] | None,
     ) -> ScanResult:
-        result = ScanResult(library=lib["name"])
+        result = ScanResult(library=lib["name"], started_at=_now())
+        clock = time.monotonic()
         root = Path(lib["path"])
         run_id = conn.execute(
             "INSERT INTO scan_runs (library_id, started_at) VALUES (?, ?)",
@@ -153,6 +181,7 @@ class Scanner:
             result.status = "failed"
             result.message = f"library folder {root} does not exist or is not a folder"
             log.error("%s: %s", lib["name"], result.message)
+            result.duration_seconds = time.monotonic() - clock
             self._finish_run(conn, run_id, result)
             return result
 
@@ -173,6 +202,7 @@ class Scanner:
             except OSError as exc:
                 log.warning("Cannot stat %s: %s", full, exc)
                 result.errors += 1
+                result.failures.append((rel, f"cannot read file information: {exc}", 0))
                 continue
             existing = known.get(rel)
             if (
@@ -208,17 +238,20 @@ class Scanner:
                 delete_cover(self.settings.covers_dir, row["cover_file"])
                 conn.execute("DELETE FROM items WHERE id = ?", (row["id"],))
                 result.removed += 1
+                result.removed_paths.append(rel)
             conn.commit()
 
+        result.duration_seconds = time.monotonic() - clock
         self._finish_run(conn, run_id, result)
         log.info(
-            "%s: %d added, %d updated, %d removed, %d unchanged, %d errors",
+            "%s finished: %s added, %s updated, %s removed, %s unchanged, %s errors (%s)",
             lib["name"],
-            result.added,
-            result.updated,
-            result.removed,
-            result.unchanged,
-            result.errors,
+            f"{result.added:,}",
+            f"{result.updated:,}",
+            f"{result.removed:,}",
+            f"{result.unchanged:,}",
+            f"{result.errors:,}",
+            format_duration(result.duration_seconds),
         )
         return result
 
@@ -281,7 +314,8 @@ class Scanner:
 
         if error:
             result.errors += 1
-            log.warning("%s: %s", rel, error)
+            result.failures.append((rel, error, stat.st_size))
+            log.warning("Could not read %s - %s", rel, explain(error))
         if existing is None:
             result.added += 1
         else:

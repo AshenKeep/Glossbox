@@ -95,6 +95,8 @@ class Settings:
     scan_on_start: bool = True
     scan_interval_minutes: int = 60
     cover_width: int = 600
+    log_dir: Path = Path("/logs")
+    log_retention_days: int = 14
 
     @property
     def db_path(self) -> Path:
@@ -103,6 +105,10 @@ class Settings:
     @property
     def covers_dir(self) -> Path:
         return self.config_dir / "covers"
+
+    @property
+    def scan_reports_dir(self) -> Path:
+        return self.log_dir / "scans"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -120,4 +126,6 @@ class Settings:
             scan_on_start=_bool("GLOSSBOX_SCAN_ON_START", True),
             scan_interval_minutes=_int("GLOSSBOX_SCAN_INTERVAL_MINUTES", 60, minimum=0),
             cover_width=_int("GLOSSBOX_COVER_WIDTH", 600, minimum=100),
+            log_dir=Path(os.environ.get("GLOSSBOX_LOG_DIR", "/logs").strip() or "/logs"),
+            log_retention_days=_int("GLOSSBOX_LOG_RETENTION_DAYS", 14, minimum=1),
         )

@@ -13,7 +13,7 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.1.1
+    image: ghcr.io/ashenkeep/glossbox:0.1.2
     container_name: glossbox
     restart: unless-stopped
     ports:
@@ -24,8 +24,14 @@ services:
       GLOSSBOX_SCAN_ON_START: ${GLOSSBOX_SCAN_ON_START:-true}
       GLOSSBOX_SCAN_INTERVAL_MINUTES: ${GLOSSBOX_SCAN_INTERVAL_MINUTES:-60}
       GLOSSBOX_COVER_WIDTH: ${GLOSSBOX_COVER_WIDTH:-600}
+      GLOSSBOX_LOG_RETENTION_DAYS: ${GLOSSBOX_LOG_RETENTION_DAYS:-14}
     volumes:
       - glossbox_config:/config
+      # Log files and scan reports, in a plain folder next to this compose
+      # file so you can read them on the host. Create it before the first
+      # start (mkdir logs) so it is owned by your user, not root; the app runs
+      # as uid 1000 and must be able to write there.
+      - ./logs:/logs
       - magazines:/library/magazines:ro
       - comics:/library/comics:ro
 

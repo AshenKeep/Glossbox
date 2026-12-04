@@ -1,0 +1,118 @@
+"""Scan reports: one readable text file per scan that changed something.
+
+Written to <log dir>/scans/<date>_<time>_<library>.log. Scans that found
+nothing new (the hourly rescans) only get a single line in the main log, so
+the folder does not fill up with empty reports.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from glossbox import __version__
+from glossbox.explain import explain
+
+if TYPE_CHECKING:
+    from glossbox.config import Settings
+    from glossbox.scanner import ScanResult
+
+log = logging.getLogger(__name__)
+
+MAX_LISTED = 2000  # cap per section so one huge change cannot make a giant file
+
+
+def _safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "library"
+
+
+def _size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+def render_report(result: ScanResult, library_path: Path) -> str:
+    from glossbox.scanner import format_duration
+
+    lines = [
+        f"Glossbox {__version__} - scan report",
+        "=" * 60,
+        f"Library   : {result.library}",
+        f"Folder    : {library_path}",
+        f"Started   : {result.started_at} (UTC)",
+        f"Duration  : {format_duration(result.duration_seconds)}",
+        f"Status    : {result.status.upper()}",
+    ]
+    if result.message:
+        lines.append(f"Note      : {result.message}")
+    lines += [
+        "",
+        "Summary",
+        "-" * 60,
+        f"  Added      {result.added:>10,}",
+        f"  Updated    {result.updated:>10,}",
+        f"  Removed    {result.removed:>10,}   (from the index only; files are never deleted)",
+        f"  Unchanged  {result.unchanged:>10,}",
+        f"  Errors     {result.errors:>10,}",
+    ]
+
+    if result.failures:
+        lines += ["", f"Files that could not be read ({len(result.failures):,})", "-" * 60]
+        for rel, error, size in result.failures[:MAX_LISTED]:
+            lines += [
+                f"* {rel}" + (f"  [{_size(size)}]" if size else ""),
+                f"    Why:    {explain(error)}",
+                f"    Detail: {error}",
+                "",
+            ]
+        if len(result.failures) > MAX_LISTED:
+            lines.append(f"... and {len(result.failures) - MAX_LISTED:,} more")
+
+    if result.removed_paths:
+        lines += ["", f"Removed from the index ({len(result.removed_paths):,})", "-" * 60]
+        lines += [f"* {rel}" for rel in result.removed_paths[:MAX_LISTED]]
+        if len(result.removed_paths) > MAX_LISTED:
+            lines.append(f"... and {len(result.removed_paths) - MAX_LISTED:,} more")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def write_report(settings: Settings, result: ScanResult, library_path: Path) -> Path | None:
+    folder = settings.scan_reports_dir
+    stamp = result.started_at.replace("-", "").replace(":", "").replace("T", "_").rstrip("Z")
+    # 20261204_050406 -> 2026-12-04_050406
+    if len(stamp) >= 15:
+        stamp = f"{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]}_{stamp[9:15]}"
+    path = folder / f"{stamp}_{_safe(result.library)}.log"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_report(result, library_path), encoding="utf-8")
+    except OSError as exc:
+        log.warning("Could not write scan report %s: %s", path, exc)
+        return None
+    log.info("Scan report written: scans/%s", path.name)
+    return path
+
+
+def prune_reports(settings: Settings) -> int:
+    """Delete scan reports older than the retention period. Returns how many."""
+    folder = settings.scan_reports_dir
+    if not folder.is_dir():
+        return 0
+    cutoff = time.time() - settings.log_retention_days * 86400
+    removed = 0
+    for report in folder.glob("*.log"):
+        try:
+            if report.stat().st_mtime < cutoff:
+                report.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
