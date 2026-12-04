@@ -1,0 +1,139 @@
+"""SQLite database: schema, migrations and small helpers.
+
+The database is an index (a cache) of what is on disk. The files in your
+library folders stay the source of truth: delete the database and a rescan
+rebuilds it. Only things that do not live in the files (users, which
+libraries each user may see, settings) would need restoring from a backup.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable
+from pathlib import Path
+
+from glossbox.config import LibrarySpec
+
+# Each entry upgrades the schema by one version. Never edit an entry once it
+# has shipped; add a new one instead.
+MIGRATIONS: list[str] = [
+    # v1: initial schema
+    """
+    CREATE TABLE libraries (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        path        TEXT NOT NULL,
+        kind        TEXT NOT NULL DEFAULT 'magazine'
+                    CHECK (kind IN ('magazine', 'comic', 'book')),
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+
+    CREATE TABLE items (
+        id            INTEGER PRIMARY KEY,
+        library_id    INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+        rel_path      TEXT NOT NULL,
+        format        TEXT NOT NULL,
+        size          INTEGER NOT NULL,
+        mtime         REAL NOT NULL,
+        title         TEXT,
+        series        TEXT,
+        issue         TEXT,
+        volume        TEXT,
+        year          INTEGER,
+        month         INTEGER,
+        release_date  TEXT,
+        publisher     TEXT,
+        summary       TEXT,
+        page_count    INTEGER,
+        cover_file    TEXT,
+        meta_source   TEXT,
+        error         TEXT,
+        added_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        scanned_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        UNIQUE (library_id, rel_path)
+    );
+    CREATE INDEX idx_items_series ON items (library_id, series, year, month);
+    CREATE INDEX idx_items_added ON items (added_at);
+
+    CREATE TABLE users (
+        id             INTEGER PRIMARY KEY,
+        username       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash  TEXT NOT NULL,
+        role           TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+
+    -- Which libraries a normal user may see. Admins see everything.
+    CREATE TABLE user_libraries (
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+        PRIMARY KEY (user_id, library_id)
+    );
+
+    CREATE TABLE scan_runs (
+        id           INTEGER PRIMARY KEY,
+        library_id   INTEGER REFERENCES libraries(id) ON DELETE CASCADE,
+        started_at   TEXT NOT NULL,
+        finished_at  TEXT,
+        added        INTEGER NOT NULL DEFAULT 0,
+        updated      INTEGER NOT NULL DEFAULT 0,
+        removed      INTEGER NOT NULL DEFAULT 0,
+        unchanged    INTEGER NOT NULL DEFAULT 0,
+        errors       INTEGER NOT NULL DEFAULT 0,
+        status       TEXT NOT NULL DEFAULT 'running'
+    );
+
+    CREATE TABLE settings (
+        key    TEXT PRIMARY KEY,
+        value  TEXT NOT NULL
+    );
+    """,
+]
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    """Open a connection. Use one connection per thread."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """Bring the schema up to date. Returns the final version."""
+    current = schema_version(conn)
+    if current > len(MIGRATIONS):
+        raise RuntimeError(
+            f"Database schema v{current} is newer than this Glossbox "
+            f"(knows up to v{len(MIGRATIONS)}). Upgrade Glossbox or restore a backup."
+        )
+    for version in range(current, len(MIGRATIONS)):
+        with conn:
+            conn.executescript(MIGRATIONS[version])
+            conn.execute(f"PRAGMA user_version = {version + 1}")
+    return schema_version(conn)
+
+
+def sync_libraries(conn: sqlite3.Connection, specs: Iterable[LibrarySpec]) -> None:
+    """Add libraries listed in GLOSSBOX_LIBRARIES, and update their path/kind.
+
+    Libraries that are no longer listed are left alone (with their items), so a
+    typo in the environment never wipes an index. The admin page will manage
+    libraries in a later step.
+    """
+    with conn:
+        for spec in specs:
+            conn.execute(
+                """
+                INSERT INTO libraries (name, path, kind) VALUES (?, ?, ?)
+                ON CONFLICT (name) DO UPDATE SET path = excluded.path, kind = excluded.kind
+                """,
+                (spec.name, str(spec.path), spec.kind),
+            )

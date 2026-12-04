@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glossbox"
+version = "0.1.1"
+description = "Magazine-first library server with OPDS support"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "pypdfium2",
+    "pillow",
+    "libarchive-c",
+    "rarfile",
+    "defusedxml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx2", "ruff"]
+
+[project.scripts]
+glossbox = "glossbox.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE"]
+ignore = ["S101", "S104"]  # asserts in tests; binding 0.0.0.0 inside a container is intended
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]

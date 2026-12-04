@@ -1,0 +1,50 @@
+# Glossbox test deployment with plain Docker Compose.
+#
+# The image is built by GitHub Actions and published to GitHub Container
+# Registry (see .github/workflows/build.yml), so this file only pulls it.
+# The tag is pinned; Renovate bumps it.
+#
+# The library folders come straight from the NAS using Docker's own CIFS
+# (SMB) volumes, so nothing needs mounting on the host. Step 1 only reads,
+# so both shares are mounted read-only ("ro").
+#
+# Copy .env.example to .env, fill in the NAS details, then:
+#   docker compose up -d
+
+services:
+  glossbox:
+    image: ghcr.io/ashenkeep/glossbox:0.1.1
+    container_name: glossbox
+    restart: unless-stopped
+    ports:
+      - "${GLOSSBOX_HOST_PORT:-8080}:8080"
+    environment:
+      GLOSSBOX_LIBRARIES: "Magazines=/library/magazines=magazine;Comics=/library/comics=comic"
+      GLOSSBOX_LOG_LEVEL: ${GLOSSBOX_LOG_LEVEL:-info}
+      GLOSSBOX_SCAN_ON_START: ${GLOSSBOX_SCAN_ON_START:-true}
+      GLOSSBOX_SCAN_INTERVAL_MINUTES: ${GLOSSBOX_SCAN_INTERVAL_MINUTES:-60}
+      GLOSSBOX_COVER_WIDTH: ${GLOSSBOX_COVER_WIDTH:-600}
+    volumes:
+      - glossbox_config:/config
+      - magazines:/library/magazines:ro
+      - comics:/library/comics:ro
+
+volumes:
+  # Database and cover thumbnails. Small; keep it on local disk.
+  glossbox_config:
+
+  # The app runs as uid/gid 1000 inside the image, so the shares are
+  # presented as owned by 1000 (uid=1000,gid=1000 below).
+  magazines:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: ${NAS_MAGAZINES_SHARE:?set NAS_MAGAZINES_SHARE in .env}
+      o: "addr=${NAS_ADDRESS:?set NAS_ADDRESS in .env},username=${NAS_USERNAME:?set NAS_USERNAME in .env},password=${NAS_PASSWORD:?set NAS_PASSWORD in .env},vers=3.0,uid=1000,gid=1000,ro,file_mode=0444,dir_mode=0555"
+
+  comics:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: ${NAS_COMICS_SHARE:?set NAS_COMICS_SHARE in .env}
+      o: "addr=${NAS_ADDRESS},username=${NAS_USERNAME},password=${NAS_PASSWORD},vers=3.0,uid=1000,gid=1000,ro,file_mode=0444,dir_mode=0555"

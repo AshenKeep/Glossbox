@@ -1,0 +1,71 @@
+# How Glossbox fits together
+
+## The big picture
+
+```
+ NAS folders (your files)  ──read──▶  Scanner  ──writes──▶  SQLite index + covers
+                                                              │
+                                     Web app (FastAPI) ◀──reads┘
+                                       ├─ Status page at / and JSON API (now)
+                                       ├─ Admin and user web pages (Step 2)
+                                       └─ OPDS feed for Panels (Step 3)
+```
+
+- **Your files are the source of truth.** The database is an index: a fast
+  lookup of what is on disk. Delete it and a rescan rebuilds it. Only things
+  that do not live in files (users, who can see which library, settings) need
+  a backup of `/config`.
+- **The scanner is read-only in Step 1.** Writing metadata into files arrives
+  in Step 4, behind an explicit admin action.
+
+## Source layout
+
+| Path | Role |
+|---|---|
+| `src/glossbox/config.py` | Reads `GLOSSBOX_*` environment variables |
+| `src/glossbox/db.py` | Database schema, migrations, library sync |
+| `src/glossbox/scanner.py` | Walks libraries, decides what changed, updates the index |
+| `src/glossbox/pathhints.py` | Works out title, year and issue from the folder layout |
+| `src/glossbox/formats/` | One reader per file type (pdf, archive, epub) |
+| `src/glossbox/covers.py` | Saves and deletes cover thumbnails |
+| `src/glossbox/app.py` | Web app and the scan scheduler |
+| `src/glossbox/statuspage.py` | The HTML status page at `/` |
+| `src/glossbox/cli.py` | `glossbox serve / scan / stats` |
+
+## Which metadata wins
+
+For each field (title, series, issue, year...) the scanner picks, in order:
+
+1. **ComicInfo.xml / EPUB OPF**: someone wrote these on purpose.
+2. **Folder layout**: reliable when your library is tidy.
+3. **PDF info dictionary**: often junk left by the tool that made the PDF
+   ("Microsoft Word - draft.docx"), so it is used last. Known junk titles
+   are dropped.
+
+The `meta_source` column records where an item's metadata came from
+(for example `comicinfo+path`).
+
+## Users and access (schema ready, enforced from Step 2)
+
+- `users.role` is `admin` or `user`.
+- Admins see every library and the admin pages.
+- Normal users see only the libraries linked to them in `user_libraries`.
+- Finer control by tag or title is planned for later.
+
+## Reading archives
+
+- **CBZ and EPUB** are zip files, read with Python's built-in `zipfile`.
+- **CBR, CB7 and CBT** are read with libarchive (the library behind `bsdtar`).
+- **Older RAR files** that libarchive cannot open (for example solid RAR3)
+  fall back to the `unar` tool.
+- Nothing is extracted to disk. Only the cover image and `ComicInfo.xml`
+  are read into memory, and each with a size cap.
+
+## Builds
+
+GitHub Actions (`.github/workflows/build.yml`) runs the linter and tests, then
+builds the image and publishes it to `ghcr.io/ashenkeep/glossbox`:
+- a `sha-<commit>` tag for every push,
+- a `<version>` tag for every `v*` git tag.
+
+Servers only ever pull a pinned tag.

@@ -1,0 +1,21 @@
+# Runtime dependencies, fully pinned (direct and indirect) so every image
+# build is identical. Renovate proposes updates to these pins.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+defusedxml==0.7.1
+fastapi==0.165.0
+h11==0.16.0
+idna==3.20
+libarchive-c==5.3
+opentelemetry-api==1.45.3
+pillow==13.0.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+pypdfium2==5.15.2
+rarfile==4.5
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.55.0

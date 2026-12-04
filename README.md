@@ -1,0 +1,175 @@
+# Glossbox
+
+A self-hosted, magazine-first library server. Comics and books are supported
+too. Glossbox serves your collection over **OPDS** (the catalogue format reader
+apps like Panels use), and keeps your files in a normal, browsable folder
+structure, so they stay usable even if Glossbox is gone.
+
+Where Glossbox differs from Ubooquity and similar servers: it will **manage**
+the files, not just read them. That means writing metadata into the files
+themselves and organising them into a folder layout you choose. Eventually it
+will also handle downloads, to replace Pressarr.
+
+> **Status: Step 1 of the roadmap.** Glossbox currently scans your libraries
+> **read-only** and shows what it found on a status page and through a small
+> JSON API. There is **no login yet**, so run it only on a trusted test
+> network. OPDS, login and the full web pages come next.
+
+## What works now
+
+- Scans one or more libraries (folders) and indexes every supported file:
+
+  | Format | Metadata read from | Cover |
+  |---|---|---|
+  | PDF | folder layout, PDF info | page 1 rendered |
+  | CBZ | `ComicInfo.xml`, folder layout | FrontCover page, or first image |
+  | CBR | `ComicInfo.xml`, folder layout | FrontCover page, or first image |
+  | CB7, CBT | `ComicInfo.xml`, folder layout | FrontCover page, or first image |
+  | EPUB | OPF metadata, folder layout | declared cover image |
+
+- Understands the folder layout `{Title}/{Year}/{Issue} - {Title} {Release Date}`,
+  for example `Wired/2026/03 - Wired 2026-03.pdf` or
+  `Wired/2026/Summer - Wired 2026-06.pdf`. The naming format will be
+  configurable from the admin page later.
+- Rescans are quick: unchanged files (same size and modified time) are skipped.
+- Covers are stored as small JPEG thumbnails under `/config/covers`.
+- Status page at `/`: library counts, last scan results, recently added
+  covers, files that failed to read, and a **Scan now** button.
+- **Never writes to your library.** The scanner opens files read-only, and the
+  example compose file mounts the shares read-only as well.
+- Safety checks:
+  - If a library folder is missing, the scan stops and the index is left alone.
+  - If a library folder is suddenly empty (for example an unmounted share),
+    nothing is removed from the index.
+  - Synology `@eaDir`, `#recycle` and hidden folders are skipped.
+  - One damaged file is recorded with its error and the scan carries on.
+
+## Quick start (Docker Compose)
+
+The image is published to `ghcr.io/ashenkeep/glossbox` by GitHub Actions, so
+you only pull it. There is no building on your server.
+
+1. Copy the example settings:
+   `cp .env.example .env`
+2. Edit `.env` and fill in your NAS address, share paths and a read-only NAS user.
+3. If the GitHub package is private, log in once (see
+   [Pulling a private image](#pulling-a-private-image)).
+4. Start the container:
+   `docker compose up -d`
+5. Watch the first scan in the logs:
+   `docker compose logs -f glossbox`
+6. Open the status page:
+   `http://<host>:8080/`
+   Use `http://`, not `https://`. Glossbox serves plain HTTP; HTTPS comes from
+   a reverse proxy in front of it when it is exposed.
+
+Docker connects the NAS shares itself (CIFS volumes in `docker-compose.yml`),
+so nothing has to be mounted on the host. If a share fails to mount, check the
+share path and credentials. On some hosts the `cifs-utils` package also needs
+to be installed.
+
+## Builds and releases (GitHub Actions)
+
+`.github/workflows/build.yml` runs on GitHub. It works like this:
+
+| You do | GitHub Actions does | Image tag published |
+|---|---|---|
+| Push any commit | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:sha-<short commit>` |
+| Push a version tag `v0.1.1` | lint, tests, then build | `ghcr.io/ashenkeep/glossbox:0.1.1` (plus the `sha-` tag) |
+| Open a pull request | lint, tests and a test build | nothing is published |
+
+No floating tags (`latest`, `main`) are published, so compose files always pin
+an exact version.
+
+- **To test one specific commit,** set the compose `image:` to its `sha-` tag.
+  The tag is shown in the Actions run and on the repo's Packages page.
+- **To release,** create a tag named `v` plus the version (for example `v0.1.1`)
+  on the commit you want, and push the tag. In GitHub Desktop this is
+  *History → right-click the commit → Create Tag*, then *Push origin*.
+- The workflow logs in with the repository's built-in `GITHUB_TOKEN`. No extra
+  secrets need setting up.
+
+### Pulling a private image
+
+If the repository is private, its package is private too, and the server must
+log in before it can pull:
+
+1. On GitHub, create a classic personal access token with only the
+   `read:packages` scope.
+   (Settings → Developer settings → Personal access tokens)
+2. On the server:
+   `docker login ghcr.io -u AshenKeep`
+   and paste the token when it asks for a password.
+
+Docker remembers the login for that user. Alternatively, make the package
+public on its GitHub package settings page, and no login is needed.
+
+## Configuration
+
+All settings are environment variables. `.env.example` lists every one with an
+explanation.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GLOSSBOX_LIBRARIES` | *(empty)* | Libraries as `Name=/path` or `Name=/path=kind`, separated by `;`. kind: `magazine` (default), `comic`, `book` |
+| `GLOSSBOX_CONFIG_DIR` | `/config` | Where the database and covers live |
+| `GLOSSBOX_HOST` | `0.0.0.0` | Address the web server listens on |
+| `GLOSSBOX_PORT` | `8080` | Port the web server listens on |
+| `GLOSSBOX_LOG_LEVEL` | `info` | `debug`, `info`, `warning`, `error` |
+| `GLOSSBOX_SCAN_ON_START` | `true` | Scan when the app starts |
+| `GLOSSBOX_SCAN_INTERVAL_MINUTES` | `60` | Rescan interval; `0` turns it off |
+| `GLOSSBOX_COVER_WIDTH` | `600` | Cover thumbnail width in pixels (minimum 100) |
+
+Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
+is updated if it changed. A library you remove from the list is **not** deleted
+from the index; managing libraries moves to the admin page in a later step.
+
+## Web page and API (Step 1, read-only, no login)
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/` | Status page (HTML) |
+| GET | `/healthz` | Health check (used by the Docker `HEALTHCHECK`) |
+| GET | `/api/v1/stats` | Item counts per library, and the last scan of each |
+| GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |
+| GET | `/api/v1/items/{id}/cover` | Cover thumbnail (JPEG) |
+| POST | `/api/v1/scan?library=` | Start a scan in the background (`409` if one is running) |
+
+Interactive API docs: `http://<host>:8080/docs`
+
+## Command line
+
+Inside the container (`docker compose exec glossbox glossbox <command>`):
+
+| Command | What it does |
+|---|---|
+| `glossbox serve` | Run the web server and scheduled scans (the default) |
+| `glossbox scan [--library NAME]` | Scan once and print a summary |
+| `glossbox stats` | Print item counts per library |
+
+## Roadmap
+
+1. **Repo skeleton and read-only scanner** ← *this release*
+2. Login (admin and user roles), per-user library access, and the web UI shell
+3. OPDS catalogue for Panels: browse by library, title and year, covers, downloads
+4. Metadata editing, written into the files (ComicInfo.xml, PDF XMP, EPUB OPF)
+5. Configurable naming and an organiser (rename and move files to the layout)
+6. Downloads (Pressarr replacement)
+7. Finer access control (by tag or title)
+
+## Development
+
+```
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt && pip install -e .
+pytest            # tests build their own sample files
+ruff check . && ruff format --check .
+```
+
+For CBR, CB7 and CBT support during development you need `libarchive` (and,
+optionally, `unar`) installed on your machine. The Docker image includes both.
+
+To build the image locally for experiments: `docker build -t glossbox:dev .`
+Normal builds happen on GitHub (see above).
+
+See [docs/architecture.md](docs/architecture.md) for how the pieces fit together.

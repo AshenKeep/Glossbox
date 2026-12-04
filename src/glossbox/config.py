@@ -1,0 +1,123 @@
+"""Settings, read from environment variables.
+
+Every setting has a GLOSSBOX_ prefix. See .env.example for the full list
+with explanations.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class ConfigError(ValueError):
+    """Raised when an environment variable has an invalid value."""
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigError(f"{name} must be true or false, got {raw!r}")
+
+
+def _int(name: str, default: int, minimum: int = 0) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a whole number, got {raw!r}") from exc
+    if value < minimum:
+        raise ConfigError(f"{name} must be at least {minimum}, got {value}")
+    return value
+
+
+@dataclass(frozen=True)
+class LibrarySpec:
+    """A library defined in GLOSSBOX_LIBRARIES."""
+
+    name: str
+    path: Path
+    kind: str = "magazine"
+
+
+VALID_KINDS = {"magazine", "comic", "book"}
+
+
+def parse_libraries(raw: str) -> list[LibrarySpec]:
+    """Parse GLOSSBOX_LIBRARIES.
+
+    Format: entries separated by ``;``. Each entry is ``Name=/path`` or
+    ``Name=/path=kind`` where kind is magazine, comic or book.
+    Example: ``Magazines=/library/magazines;Comics=/library/comics=comic``
+    """
+    specs: list[LibrarySpec] = []
+    seen: set[str] = set()
+    for entry in raw.split(";"):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = [p.strip() for p in entry.split("=")]
+        if len(parts) not in (2, 3) or not parts[0] or not parts[1]:
+            raise ConfigError(
+                f"GLOSSBOX_LIBRARIES entry {entry!r} must look like Name=/path or Name=/path=kind"
+            )
+        name, path = parts[0], parts[1]
+        kind = parts[2].lower() if len(parts) == 3 else "magazine"
+        if kind not in VALID_KINDS:
+            raise ConfigError(
+                f"Library {name!r} has kind {kind!r}; use one of {sorted(VALID_KINDS)}"
+            )
+        if name.lower() in seen:
+            raise ConfigError(f"Library name {name!r} is listed twice")
+        if not path.startswith("/"):
+            raise ConfigError(f"Library {name!r} path must be absolute, got {path!r}")
+        seen.add(name.lower())
+        specs.append(LibrarySpec(name=name, path=Path(path), kind=kind))
+    return specs
+
+
+@dataclass(frozen=True)
+class Settings:
+    config_dir: Path
+    libraries: list[LibrarySpec] = field(default_factory=list)
+    host: str = "0.0.0.0"
+    port: int = 8080
+    log_level: str = "info"
+    scan_on_start: bool = True
+    scan_interval_minutes: int = 60
+    cover_width: int = 600
+
+    @property
+    def db_path(self) -> Path:
+        return self.config_dir / "glossbox.db"
+
+    @property
+    def covers_dir(self) -> Path:
+        return self.config_dir / "covers"
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        log_level = os.environ.get("GLOSSBOX_LOG_LEVEL", "info").strip().lower() or "info"
+        if log_level not in {"debug", "info", "warning", "error"}:
+            raise ConfigError(
+                f"GLOSSBOX_LOG_LEVEL must be debug, info, warning or error, got {log_level!r}"
+            )
+        return cls(
+            config_dir=Path(os.environ.get("GLOSSBOX_CONFIG_DIR", "/config")),
+            libraries=parse_libraries(os.environ.get("GLOSSBOX_LIBRARIES", "")),
+            host=os.environ.get("GLOSSBOX_HOST", "0.0.0.0").strip() or "0.0.0.0",
+            port=_int("GLOSSBOX_PORT", 8080, minimum=1),
+            log_level=log_level,
+            scan_on_start=_bool("GLOSSBOX_SCAN_ON_START", True),
+            scan_interval_minutes=_int("GLOSSBOX_SCAN_INTERVAL_MINUTES", 60, minimum=0),
+            cover_width=_int("GLOSSBOX_COVER_WIDTH", 600, minimum=100),
+        )

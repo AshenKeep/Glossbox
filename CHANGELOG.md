@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to Glossbox are listed here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.1] - 2026-12-04
+
+### Added
+- Status page at `/`: libraries with item, cover and error counts, the last
+  scan of each library, recently added covers, files that failed to read, and
+  a **Scan now** button. It is a single self-contained HTML page with no build
+  step, and it follows the browser's light or dark mode.
+
+### Fixed
+- Opening `http://<host>:8080/` returned `{"detail":"Not Found"}` because
+  there was no page at `/`. It now shows the status page.
+- `.env.example` held real network details. It now holds placeholders only
+  (`0.0.0.0`, `change-me`). Real values belong only in your local `.env`,
+  which git ignores.
+
+### Notes
+- Glossbox serves plain **HTTP** only. Opening it with `https://` fails with
+  `SSL_ERROR_RX_RECORD_TOO_LONG`. HTTPS comes from a reverse proxy in front of
+  it (for example Pangolin) when it is exposed.
+
+## [0.1.0] - 2026-12-03
+
+First release: repo skeleton and read-only scanner (roadmap Step 1).
+
+### Added
+- Library scanner for PDF, CBZ, CBR, CB7, CBT and EPUB. It is strictly
+  read-only and never modifies library files.
+- Metadata from ComicInfo.xml (comics), OPF (EPUB), the PDF info dictionary,
+  and the folder layout `{Title}/{Year}/{Issue} - {Title} {Release Date}`.
+- Cover thumbnails (JPEG) stored under `/config/covers`.
+- Incremental rescans: files with unchanged size and modified time are skipped.
+- Safety guards: a missing library folder fails the scan without touching the
+  index; an empty folder never wipes the index; NAS system folders
+  (`@eaDir`, `#recycle`) and hidden folders are skipped; damaged files are
+  recorded with their error.
+- XML from files is parsed with defusedxml, so hostile ComicInfo or OPF files
+  (for example entity "billion laughs" attacks) are refused.
+- SQLite database with schema migrations. Tables for users, roles and
+  per-user library access are created ready for Step 2.
+- Read-only JSON API: `/healthz`, `/api/v1/stats`, `/api/v1/items`,
+  `/api/v1/items/{id}/cover`, `POST /api/v1/scan`.
+- CLI: `glossbox serve`, `glossbox scan`, `glossbox stats`.
+- Scheduled scans (`GLOSSBOX_SCAN_INTERVAL_MINUTES`) and scan on start.
+- Dockerfile (Python 3.14.9 slim, non-root user, health check).
+- GitHub Actions workflow (`.github/workflows/build.yml`): lint and tests on
+  every push and pull request. Each push publishes
+  `ghcr.io/ashenkeep/glossbox:sha-<commit>`, and `v*` tags also publish
+  `ghcr.io/ashenkeep/glossbox:<version>`. No floating tags are published.
+- `docker-compose.yml` that pulls the pinned image from GHCR and mounts the
+  NAS shares read-only through Docker-native CIFS volumes.
+
+### Known limitations
+- No login yet: run only on a trusted network.
+- No OPDS feed or web UI yet (Steps 2 and 3).
+- Libraries are configured through an environment variable until the admin
+  page exists.
