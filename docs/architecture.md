@@ -60,10 +60,20 @@ The `meta_source` column records where an item's metadata came from
 
 ## Reading archives
 
-- **CBZ and EPUB** are zip files, read with Python's built-in `zipfile`.
-- **CBR, CB7 and CBT** are read with libarchive (the library behind `bsdtar`).
-- **Older RAR files** that libarchive cannot open (for example solid RAR3)
-  fall back to the `unar` tool.
+- **What a file is** comes from its first bytes (`formats/sniff.py`), not its
+  extension. A RAR archive named `.cbz` is read as RAR and gets a warning
+  suggesting the right extension. A file that is empty or all zero bytes is
+  reported as "most likely an incomplete download".
+- **Zip (CBZ, EPUB)** is read with Python's built-in `zipfile`.
+- **RAR, 7z and tar** are read with libarchive (the library behind `bsdtar`)
+  first.
+- **When libarchive can't open an archive** (for example older "solid" RAR
+  files), Glossbox calls The Unarchiver's tools directly: `lsar -j` lists the
+  contents as JSON, and `unar -o - -i <n>` streams single files (the cover
+  and `ComicInfo.xml`) to memory. Both are LGPL, with no non-free code.
+- **After a fallback read,** `lsar -t` checks every file in the archive. If
+  some fail their checksum, the item is still indexed but carries a warning
+  ("partly damaged").
 - Nothing is extracted to disk. Only the cover image and `ComicInfo.xml`
   are read into memory, and each with a size cap.
 

@@ -28,6 +28,9 @@ from glossbox.reports import prune_reports, write_report
 
 log = logging.getLogger(__name__)
 
+SCAN_MODES = ("normal", "full", "retry-failed")
+MODE_LABELS = {"normal": "Scan", "full": "Full rescan", "retry-failed": "Retry failed files"}
+
 # Folders that NAS systems and OSes create, never library content.
 SKIP_DIRS = {"@eadir", "#recycle", "#snapshot", "@recycle", "$recycle.bin", "lost+found"}
 
@@ -52,6 +55,7 @@ def _now() -> str:
 @dataclass
 class ScanResult:
     library: str
+    mode: str = "normal"
     added: int = 0
     updated: int = 0
     removed: int = 0
@@ -63,11 +67,13 @@ class ScanResult:
     duration_seconds: float = 0.0
     # (relative path, technical error, size in bytes) for files that failed to read
     failures: list[tuple[str, str, int]] = field(default_factory=list)
+    # (relative path, warning) for files read successfully but needing attention
+    warnings: list[tuple[str, str]] = field(default_factory=list)
     removed_paths: list[str] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
-        return bool(self.added or self.updated or self.removed or self.errors)
+        return bool(self.added or self.updated or self.removed or self.errors or self.warnings)
 
 
 def merge_meta(embedded: ItemMeta, hints: ItemMeta) -> dict[str, object]:
@@ -128,15 +134,27 @@ class Scanner:
         self.settings = settings
         self._lock = threading.Lock()
         self.current: str | None = None
+        self.current_mode: str | None = None
 
     @property
     def running(self) -> bool:
         return self._lock.locked()
 
     def scan_all(
-        self, only_library: str | None = None, progress: Callable[[str], None] | None = None
+        self,
+        only_library: str | None = None,
+        progress: Callable[[str], None] | None = None,
+        mode: str = "normal",
     ) -> list[ScanResult] | None:
-        """Scan every library (or one by name). Returns None if a scan is already running."""
+        """Scan every library (or one by name). Returns None if a scan is already running.
+
+        mode:
+          normal        new and changed files only (unchanged files are skipped)
+          full          re-read every file, as if the index were empty
+          retry-failed  re-read only files that failed last time (plus new/changed files)
+        """
+        if mode not in SCAN_MODES:
+            raise ValueError(f"unknown scan mode {mode!r}; use one of {sorted(SCAN_MODES)}")
         if not self._lock.acquire(blocking=False):
             return None
         try:
@@ -148,7 +166,8 @@ class Scanner:
                     if only_library and lib["name"].lower() != only_library.lower():
                         continue
                     self.current = lib["name"]
-                    result = self._scan_library(conn, lib, progress)
+                    self.current_mode = mode
+                    result = self._scan_library(conn, lib, progress, mode)
                     results.append(result)
                     if result.changed or result.status != "ok":
                         write_report(self.settings, result, Path(lib["path"]))
@@ -156,6 +175,7 @@ class Scanner:
                 return results
             finally:
                 self.current = None
+                self.current_mode = None
                 conn.close()
         finally:
             self._lock.release()
@@ -165,16 +185,22 @@ class Scanner:
         conn: sqlite3.Connection,
         lib: sqlite3.Row,
         progress: Callable[[str], None] | None,
+        mode: str = "normal",
     ) -> ScanResult:
-        result = ScanResult(library=lib["name"], started_at=_now())
+        result = ScanResult(library=lib["name"], started_at=_now(), mode=mode)
         clock = time.monotonic()
         root = Path(lib["path"])
         run_id = conn.execute(
-            "INSERT INTO scan_runs (library_id, started_at) VALUES (?, ?)",
-            (lib["id"], _now()),
+            "INSERT INTO scan_runs (library_id, started_at, mode) VALUES (?, ?, ?)",
+            (lib["id"], _now(), mode),
         ).lastrowid
         conn.commit()
-        log.info("Scanning library %r at %s", lib["name"], root)
+        log.info(
+            "Scanning library %r at %s%s",
+            lib["name"],
+            root,
+            "" if mode == "normal" else f" ({MODE_LABELS[mode].lower()})",
+        )
 
         if not root.is_dir():
             # Most likely the NAS share is not mounted. Keep the index as-is.
@@ -188,7 +214,8 @@ class Scanner:
         known = {
             row["rel_path"]: row
             for row in conn.execute(
-                "SELECT id, rel_path, size, mtime, cover_file FROM items WHERE library_id = ?",
+                "SELECT id, rel_path, size, mtime, cover_file, error FROM items "
+                "WHERE library_id = ?",
                 (lib["id"],),
             )
         }
@@ -205,11 +232,15 @@ class Scanner:
                 result.failures.append((rel, f"cannot read file information: {exc}", 0))
                 continue
             existing = known.get(rel)
-            if (
-                existing
+            unchanged = (
+                existing is not None
                 and existing["size"] == stat.st_size
                 and abs(existing["mtime"] - stat.st_mtime) < 0.001
-            ):
+            )
+            if unchanged and mode == "normal":
+                result.unchanged += 1
+                continue
+            if unchanged and mode == "retry-failed" and not existing["error"]:
                 result.unchanged += 1
                 continue
 
@@ -265,7 +296,6 @@ class Scanner:
         existing: sqlite3.Row | None,
         result: ScanResult,
     ) -> None:
-        fmt = format_for(full)
         hints = hints_from_path(rel)
         error = None
         try:
@@ -281,10 +311,11 @@ class Scanner:
             **fields,
             "library_id": library_id,
             "rel_path": rel,
-            "format": fmt,
+            "format": embedded.format or format_for(full),
             "size": stat.st_size,
             "mtime": stat.st_mtime,
             "error": error,
+            "warning": embedded.warning,
             "scanned_at": _now(),
         }
         columns = list(values)
@@ -312,6 +343,9 @@ class Scanner:
             delete_cover(self.settings.covers_dir, existing["cover_file"])
         conn.execute("UPDATE items SET cover_file = ? WHERE id = ?", (cover_file, item_id))
 
+        if embedded.warning and not error:
+            result.warnings.append((rel, embedded.warning))
+            log.warning("Read %s with a warning - %s", rel, embedded.warning)
         if error:
             result.errors += 1
             result.failures.append((rel, error, stat.st_size))

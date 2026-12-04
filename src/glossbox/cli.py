@@ -48,7 +48,8 @@ def cmd_scan(settings: Settings, args: argparse.Namespace) -> int:
     from glossbox.scanner import Scanner
 
     _prepare(settings)
-    results = Scanner(settings).scan_all(only_library=args.library)
+    mode = "full" if args.full else "retry-failed" if args.retry_failed else "normal"
+    results = Scanner(settings).scan_all(only_library=args.library, mode=mode)
     if results is None:
         print("A scan is already running.", file=sys.stderr)
         return 1
@@ -58,7 +59,8 @@ def cmd_scan(settings: Settings, args: argparse.Namespace) -> int:
     for r in results:
         line = (
             f"{r.library}: {r.added} added, {r.updated} updated, {r.removed} removed, "
-            f"{r.unchanged} unchanged, {r.errors} errors [{r.status}]"
+            f"{r.unchanged} unchanged, {r.errors} errors, {len(r.warnings)} warnings "
+            f"[{r.status}]"
         )
         print(line + (f" - {r.message}" if r.message else ""))
     return 0 if all(r.status != "failed" for r in results) else 2
@@ -143,6 +145,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("serve", help="run the web server (and scheduled scans)")
     scan = sub.add_parser("scan", help="scan libraries once and exit")
     scan.add_argument("--library", help="only scan the library with this name")
+    how = scan.add_mutually_exclusive_group()
+    how.add_argument(
+        "--full", action="store_true", help="re-read every file, as if the index were empty"
+    )
+    how.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="re-read only files that failed last time (plus new or changed files)",
+    )
     sub.add_parser("stats", help="print item counts per library")
     sub.add_parser("backup", help="make a backup now")
     sub.add_parser("backups", help="list backups")

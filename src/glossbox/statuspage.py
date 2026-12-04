@@ -27,6 +27,7 @@ h1 small { color:var(--mut); font-weight:400; font-size:.8rem; margin-left:.4rem
   border:1px solid var(--line); font-size:.85rem; }
 button { font:inherit; padding:.4rem .9rem; border-radius:6px; border:1px solid var(--acc);
   background:var(--acc); color:#111; cursor:pointer; }
+button.btn { background:var(--card); color:var(--fg); border-color:var(--line); }
 button:disabled { opacity:.5; cursor:default; }
 a { color:var(--acc); }
 main { padding:1.5rem; max-width:1200px; margin:0 auto; }
@@ -163,7 +164,12 @@ def render(
   <span class=pill id=state>{running}</span>
   <span class=grow></span>
   {nav("/")}
-  <button id=scan {"disabled" if scan_running else ""}>Scan now</button>
+  <button class=scan data-mode=normal {"disabled" if scan_running else ""}
+    title="Read new and changed files">Scan now</button>
+  <button class="scan btn" data-mode=retry-failed {"disabled" if scan_running else ""}
+    title="Re-read only the files that failed last time">Retry failed</button>
+  <button class="scan btn" data-mode=full {"disabled" if scan_running else ""}
+    title="Re-read every file, as if the index were empty">Full rescan</button>
 </header>
 <main>
   <p class=muted>Status page for Step 1. Read-only, and there is no login yet, so keep
@@ -196,18 +202,25 @@ def render(
     }
 </main>
 <script>
-const btn = document.getElementById('scan');
-btn.addEventListener('click', async () => {{
-  btn.disabled = true;
-  const r = await fetch('/api/v1/scan', {{ method: 'POST' }});
-  const msg = r.ok ? 'Scan started…' : 'A scan is already running';
-  document.getElementById('state').textContent = msg;
+const LABELS = {{
+  'normal': 'Scanning', 'full': 'Full rescan of', 'retry-failed': 'Retrying failed files in'
+}};
+document.querySelectorAll('button.scan').forEach(b => b.addEventListener('click', async () => {{
+  const mode = b.dataset.mode;
+  if (mode === 'full' && !confirm(
+      'Full rescan re-reads every file and rebuilds every cover. With a large ' +
+      'library this can take hours. Start it?')) return;
+  document.querySelectorAll('button.scan').forEach(x => x.disabled = true);
+  const r = await fetch('/api/v1/scan?mode=' + encodeURIComponent(mode), {{ method: 'POST' }});
+  document.getElementById('state').textContent =
+    r.ok ? 'Starting…' : 'A scan is already running';
   poll();
-}});
+}}));
 async function poll() {{
   const s = await (await fetch('/api/v1/stats')).json();
   if (s.scan_running) {{
-    document.getElementById('state').textContent = 'Scanning ' + (s.scanning_library || '…');
+    document.getElementById('state').textContent =
+      (LABELS[s.scan_mode] || 'Scanning') + ' ' + (s.scanning_library || '…');
     setTimeout(poll, 2000);
   }} else {{
     location.reload();

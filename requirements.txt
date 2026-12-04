@@ -14,7 +14,6 @@ pillow==13.0.0
 pydantic==2.14.4
 pydantic_core==2.50.5
 pypdfium2==5.15.2
-rarfile==4.5
 starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0

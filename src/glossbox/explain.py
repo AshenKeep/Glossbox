@@ -8,6 +8,22 @@ from __future__ import annotations
 
 _RULES: list[tuple[tuple[str, ...], str]] = [
     (
+        ("most likely an incomplete download",),
+        "The file is empty or filled with zero bytes. It is most likely an incomplete "
+        "download (torrent clients create the full-size file first and fill it in as "
+        "data arrives). Download it again.",
+    ),
+    (
+        (
+            "lsar could not list it",
+            "unar could not extract",
+            "lsar found no files inside",
+            "cannot read archive (libarchive",
+        ),
+        "Neither archive reader (libarchive or The Unarchiver) could open it. It is most "
+        "likely damaged or incomplete. Download it again if possible.",
+    ),
+    (
         ("file is not a zip file", "bad magic number"),
         "Has a zip extension (.cbz/.epub) but is not a valid zip archive. It may be "
         "another archive type (for example RAR) with the wrong extension, or a damaged "

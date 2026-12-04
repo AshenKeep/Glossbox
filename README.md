@@ -32,6 +32,22 @@ will also handle downloads, to replace Pressarr.
   `Wired/2026/Summer - Wired 2026-06.pdf`. The naming format will be
   configurable from the admin page later.
 - Rescans are quick: unchanged files (same size and modified time) are skipped.
+- Three kinds of scan, from the status page buttons, the API or the CLI:
+
+  | Scan | What it reads |
+  |---|---|
+  | **Scan now** | New and changed files (also runs on start-up and on the schedule) |
+  | **Retry failed** | Files that failed last time, plus new and changed files. Use it after replacing bad files |
+  | **Full rescan** | Every file, as if the index were empty. Slow on a large library |
+
+- Files are identified by their contents, not their extension. A RAR archive
+  named `.cbz` still opens, with a warning suggesting the right extension.
+  Files that are empty or all zero bytes are reported as probably incomplete
+  downloads.
+- RAR archives that libarchive can't open (for example older solid RAR files)
+  are read with The Unarchiver's open-source `lsar`/`unar` tools. Partly
+  damaged archives are still indexed, flagged with how many files inside
+  failed their checksum.
 - Covers are stored as small JPEG thumbnails under `config/covers`.
 - Scheduled, consistent backups of the database, with restore from the web
   page or the command line (see [Backups](#backups-and-restore)).
@@ -157,13 +173,14 @@ Glossbox writes readable logs to the `logs` folder next to your compose file
 | File | What it holds |
 |---|---|
 | `glossbox.log` | Today's log. A new file starts at midnight UTC; older days are kept as `glossbox.log.YYYY-MM-DD` |
-| `scans/<date>_<time>_<library>.log` | One report for each scan that added, updated or removed files, or hit errors. Every failed file is listed with a plain-English reason and the technical detail |
+| `scans/<date>_<time>_<library>.log` | One report for each scan that added, updated or removed files, or hit errors or warnings. Every failed file is listed with a plain-English reason, the technical detail and how the file starts (RAR, zip, zeros...). Files read with a warning (partly damaged, wrong extension) get their own section |
 
 - Files older than `GLOSSBOX_LOG_RETENTION_DAYS` (default 14) are deleted
   automatically.
 - Hourly rescans that find nothing new write one line to `glossbox.log` and
   no report.
-- Docker health checks and cover-image requests are never logged, and
+- Docker health checks, the status page's progress polling and cover-image
+  requests are never logged, and
   image-library chatter is filtered out even at `debug` level.
 - **On the Logs page,** you can read any file, show only warnings and errors,
   download a single file, or **Download all logs (zip)** for troubleshooting.
@@ -233,7 +250,7 @@ user that can write to that share only.
 | GET | `/api/v1/stats` | Item counts per library, and the last scan of each |
 | GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |
 | GET | `/api/v1/items/{id}/cover` | Cover thumbnail (JPEG) |
-| POST | `/api/v1/scan?library=` | Start a scan in the background (`409` if one is running) |
+| POST | `/api/v1/scan?library=&mode=` | Start a scan in the background. `mode`: `normal` (default), `retry-failed` or `full`. `409` if one is running |
 
 Interactive API docs: `http://<host>:8080/docs`
 
@@ -244,7 +261,7 @@ Inside the container (`docker compose exec glossbox glossbox <command>`):
 | Command | What it does |
 |---|---|
 | `glossbox serve` | Run the web server and scheduled scans (the default) |
-| `glossbox scan [--library NAME]` | Scan once and print a summary |
+| `glossbox scan [--library NAME] [--full \| --retry-failed]` | Scan once and print a summary |
 | `glossbox stats` | Print item counts per library |
 | `glossbox backup` | Make a backup now |
 | `glossbox backups` | List backups |
@@ -269,8 +286,9 @@ pytest            # tests build their own sample files
 ruff check . && ruff format --check .
 ```
 
-For CBR, CB7 and CBT support during development you need `libarchive` (and,
-optionally, `unar`) installed on your machine. The Docker image includes both.
+For CBR, CB7 and CBT support during development you need `libarchive` and
+`unar` (which provides `lsar` and `unar`) installed on your machine. The
+Docker image includes both.
 
 To build the image locally for experiments: `docker build -t glossbox:dev .`
 Normal builds happen on GitHub (see above).

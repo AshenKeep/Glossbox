@@ -38,6 +38,8 @@ class ItemMeta:
     page_count: int | None = None
     cover: Image.Image | None = field(default=None, repr=False)
     source: str | None = None  # where the metadata came from, e.g. "comicinfo"
+    warning: str | None = None  # read OK, but something is worth knowing (e.g. partly damaged)
+    format: str | None = None  # format detected from the contents (cbz, cbr, pdf...)
 
 
 def natural_key(name: str) -> list[object]:

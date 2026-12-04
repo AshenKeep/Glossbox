@@ -20,7 +20,7 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.1.4
+    image: ghcr.io/ashenkeep/glossbox:0.1.5
     container_name: glossbox
     restart: unless-stopped
     ports:

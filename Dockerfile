@@ -19,7 +19,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GLOSSBOX_PORT=8080
 
 # libarchive13t64: reads CBR / CB7 / CBT archives
-# unar:            fallback for older RAR files libarchive cannot open
+# unar:            lsar/unar (The Unarchiver, LGPL): fallback reader for archives
+#                  libarchive cannot open, e.g. older solid RAR files
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libarchive13t64 unar \
     && rm -rf /var/lib/apt/lists/*

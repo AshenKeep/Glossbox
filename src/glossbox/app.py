@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from glossbox import __version__, backup, backuppages, db, logpages, statuspage
 from glossbox.backup import BackupRunner
 from glossbox.config import Settings
-from glossbox.scanner import Scanner
+from glossbox.scanner import SCAN_MODES, Scanner
 
 log = logging.getLogger(__name__)
 
@@ -209,12 +209,19 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         return HTMLResponse(page)
 
     @app.get("/logs/download", include_in_schema=False)
-    def logs_download(file: str) -> FileResponse:
+    def logs_download(file: str) -> Response:
         try:
             path = logpages.resolve(settings.log_dir, file)
         except logpages.LogNotFound:
             raise HTTPException(status_code=404, detail="log file not found") from None
-        return FileResponse(path, media_type="text/plain; charset=utf-8", filename=path.name)
+        # Send a snapshot read into memory, not a streamed file: today's log
+        # keeps growing (this very request adds a line), and streaming a file
+        # that grows after its size was sent breaks the download.
+        return Response(
+            path.read_bytes(),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{path.name}"'},
+        )
 
     @app.get("/logs/download-all", include_in_schema=False)
     def logs_download_all() -> Response:
@@ -334,6 +341,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             "version": __version__,
             "scan_running": scanner.running,
             "scanning_library": scanner.current,
+            "scan_mode": scanner.current_mode,
             "libraries": libraries,
             "last_scans": last_runs,
         }
@@ -378,12 +386,20 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         return FileResponse(path, media_type="image/jpeg")
 
     @app.post("/api/v1/scan", status_code=202)
-    def start_scan(library: str | None = None) -> dict:
-        if scanner.running:
-            raise HTTPException(status_code=409, detail="a scan is already running")
+    def start_scan(library: str | None = None, mode: str = "normal") -> dict:
+        """mode: normal (new/changed files), full (re-read everything) or
+        retry-failed (re-read files that failed last time)."""
+        if mode not in SCAN_MODES:
+            raise HTTPException(
+                status_code=400, detail=f"mode must be one of: {', '.join(SCAN_MODES)}"
+            )
+        if scanner.running or restore_lock.locked():
+            raise HTTPException(status_code=409, detail="a scan or restore is already running")
         threading.Thread(
-            target=scanner.scan_all, kwargs={"only_library": library}, daemon=True
+            target=scanner.scan_all,
+            kwargs={"only_library": library, "mode": mode},
+            daemon=True,
         ).start()
-        return {"status": "started", "library": library}
+        return {"status": "started", "library": library, "mode": mode}
 
     return app

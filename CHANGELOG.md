@@ -4,6 +4,42 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.5] - 2026-12-04
+
+### Added
+- **Retry failed** and **Full rescan**, alongside **Scan now**, on the
+  status page; on the API as `POST /api/v1/scan?mode=retry-failed|full`; and
+  on the CLI as `glossbox scan --retry-failed` / `--full`. The scan type is
+  shown in the scan report and stored with each scan.
+- **Files are identified by their contents, not their extension.** A RAR
+  archive named `.cbz` (or a zip named `.cbr`) is now read, with a warning
+  suggesting the right extension.
+- **Incomplete downloads detected:** files that are empty or all zero bytes
+  are reported as "most likely an incomplete download" instead of "no images".
+- **Open-source fallback reader for RAR and other archives:** when libarchive
+  can't open an archive (for example older solid RAR files), Glossbox calls
+  The Unarchiver's `lsar` and `unar` directly (LGPL, already in the image).
+- **Partly damaged archives** read by the fallback are checked with
+  `lsar -t`. They are indexed, but flagged with how many files inside failed
+  their checksum.
+- **Warnings:** a new `warning` field on items (database schema v2, migrated
+  automatically). Scan reports have a "Read, but worth a look" section.
+- Error details now include how the file starts (RAR, zip, zeros, or the
+  first bytes in hex), so odd files need no manual checking.
+
+### Fixed
+- Downloading today's `glossbox.log` from the Logs page failed with
+  "Too much data for declared Content-Length", because the file grew during the
+  download (the download itself logs a line). Downloads now send a snapshot.
+- The status page's progress check every 2 seconds during a scan filled the
+  log (`GET /api/v1/stats`). Those requests are no longer logged.
+- When both archive readers failed, the explanation could wrongly say "the
+  archive opened". It now says neither reader could open it.
+
+### Removed
+- The `rarfile` Python package. The Unarchiver's tools are called directly
+  instead; the Python wrapper was cutting reads short on some RAR files.
+
 ## [0.1.4] - 2026-12-04
 
 ### Changed

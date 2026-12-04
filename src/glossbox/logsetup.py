@@ -34,8 +34,9 @@ _COMPONENTS = {
 # Third-party loggers that are far too chatty below WARNING.
 _NOISY = ("PIL", "pypdfium2", "libarchive", "multipart", "asyncio", "httpx", "httpcore")
 
-# Request paths never written to the access log.
-_QUIET_PATHS = ("/healthz", "/favicon.ico")
+# Request paths never written to the access log: health checks, and the
+# status page's progress polling (every 2 seconds during a scan).
+_QUIET_PATHS = ("/healthz", "/favicon.ico", "/api/v1/stats")
 
 
 class _ComponentFilter(logging.Filter):

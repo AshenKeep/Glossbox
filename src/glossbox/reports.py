@@ -39,12 +39,13 @@ def _size(n: int) -> str:
 
 
 def render_report(result: ScanResult, library_path: Path) -> str:
-    from glossbox.scanner import format_duration
+    from glossbox.scanner import MODE_LABELS, format_duration
 
     lines = [
         f"Glossbox {__version__} - scan report",
         "=" * 60,
         f"Library   : {result.library}",
+        f"Scan type : {MODE_LABELS.get(result.mode, result.mode)}",
         f"Folder    : {library_path}",
         f"Started   : {result.started_at} (UTC)",
         f"Duration  : {format_duration(result.duration_seconds)}",
@@ -61,7 +62,19 @@ def render_report(result: ScanResult, library_path: Path) -> str:
         f"  Removed    {result.removed:>10,}   (from the index only; files are never deleted)",
         f"  Unchanged  {result.unchanged:>10,}",
         f"  Errors     {result.errors:>10,}",
+        f"  Warnings   {len(result.warnings):>10,}",
     ]
+
+    if result.warnings:
+        lines += [
+            "",
+            f"Read, but worth a look ({len(result.warnings):,})",
+            "-" * 60,
+        ]
+        for rel, warning in result.warnings[:MAX_LISTED]:
+            lines += [f"* {rel}", f"    Note:   {warning}", ""]
+        if len(result.warnings) > MAX_LISTED:
+            lines.append(f"... and {len(result.warnings) - MAX_LISTED:,} more")
 
     if result.failures:
         lines += ["", f"Files that could not be read ({len(result.failures):,})", "-" * 60]

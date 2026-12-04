@@ -88,6 +88,12 @@ MIGRATIONS: list[str] = [
         value  TEXT NOT NULL
     );
     """,
+    # v2: warnings for files that were read but need attention (partly damaged,
+    # wrong extension), and the kind of scan that ran.
+    """
+    ALTER TABLE items ADD COLUMN warning TEXT;
+    ALTER TABLE scan_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal';
+    """,
 ]
 
 
