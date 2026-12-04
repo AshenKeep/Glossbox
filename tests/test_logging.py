@@ -82,7 +82,8 @@ def test_log_file_is_written_and_noise_filtered(tmp_path: Path):
     for h in logging.getLogger().handlers:
         h.flush()
     text = log_file.read_text()
-    assert "SCAN     Comics finished: 1 added" in text
+    line = next(ln for ln in text.splitlines() if "Comics finished" in ln)
+    assert " SCAN " in line and line.endswith("Comics finished: 1 added")
     assert "XResolution" not in text
     assert "/healthz" not in text and "/cover" not in text
     assert "GET /logs" in text

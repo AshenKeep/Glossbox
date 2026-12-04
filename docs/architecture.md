@@ -14,7 +14,7 @@
 - **Your files are the source of truth.** The database is an index: a fast
   lookup of what is on disk. Delete it and a rescan rebuilds it. Only things
   that do not live in files (users, who can see which library, settings) need
-  a backup of `/config`.
+  a backup. Glossbox makes those itself (see Backups below).
 - **The scanner is read-only in Step 1.** Writing metadata into files arrives
   in Step 4, behind an explicit admin action.
 
@@ -34,6 +34,8 @@
 | `src/glossbox/logsetup.py` | Log format, daily log file, noise filters |
 | `src/glossbox/reports.py` | Writes and prunes the per-scan reports |
 | `src/glossbox/explain.py` | Turns technical read errors into plain English |
+| `src/glossbox/backup.py` | Backups: snapshot, zip, prune, restore, schedule check |
+| `src/glossbox/backuppages.py` | The Backups pages: list, back up now, restore confirmation |
 | `src/glossbox/cli.py` | `glossbox serve / scan / stats` |
 
 ## Which metadata wins
@@ -74,3 +76,16 @@ builds the image and publishes it to `ghcr.io/ashenkeep/glossbox`:
   receives a version number (in `pyproject.toml`) that hasn't been released yet.
 
 Servers only ever pull a pinned tag.
+
+## Backups
+
+- `backup.create_backup` snapshots the live database with SQLite's online
+  backup API, which gives a consistent copy even while scans are writing.
+  It zips the snapshot with a manifest under a temporary name, then renames
+  the file when complete.
+- The scheduler checks every 10 minutes whether the newest backup is older
+  than `GLOSSBOX_BACKUP_INTERVAL_HOURS`. Using the newest file's age, rather
+  than a timer, means restarts don't skip or repeat backups.
+- A restore holds the scanner lock (no scan can start), makes a safety
+  backup, swaps the database file, then runs migrations so an older backup
+  works with the current code.

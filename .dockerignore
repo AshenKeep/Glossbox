@@ -13,3 +13,4 @@ build/
 tests/
 .github/
 logs/
+backups/

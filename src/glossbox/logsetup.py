@@ -16,7 +16,7 @@ import logging.handlers
 import os
 from pathlib import Path
 
-FORMAT = "%(asctime)s  %(levelname)-7s  %(component)-7s  %(message)s"
+FORMAT = "%(asctime)s  %(levelname)-7s  %(component)-6s  %(message)s"
 DATEFMT = "%Y-%m-%d %H:%M:%S"
 LOG_FILE = "glossbox.log"
 
@@ -24,6 +24,7 @@ LOG_FILE = "glossbox.log"
 _COMPONENTS = {
     "glossbox.scanner": "SCAN",
     "glossbox.reports": "SCAN",
+    "glossbox.backup": "BACKUP",
     "glossbox.app": "APP",
     "glossbox": "APP",
     "uvicorn.access": "WEB",

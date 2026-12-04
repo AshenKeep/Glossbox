@@ -68,7 +68,7 @@ select { font:inherit; padding:.3rem; border-radius:6px; background:var(--card);
 
 
 def nav(active: str) -> str:
-    links = [("/", "Status"), ("/logs", "Logs"), ("/docs", "API docs")]
+    links = [("/", "Status"), ("/logs", "Logs"), ("/backups", "Backups"), ("/docs", "API docs")]
     return (
         "<nav>"
         + "".join(
@@ -102,6 +102,7 @@ def render(
     last_scans: list[dict],
     recent: list[dict],
     errors: list[dict],
+    backup_note: str = "",
 ) -> str:
     scans = {s["library"]: s for s in last_scans}
     lib_rows = []
@@ -167,6 +168,7 @@ def render(
 <main>
   <p class=muted>Status page for Step 1. Read-only, and there is no login yet, so keep
   this on a trusted network.</p>
+  {backup_note}
 
   <h2>Libraries</h2>
   <table>

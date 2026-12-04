@@ -4,16 +4,23 @@
 # Registry (see .github/workflows/build.yml), so this file only pulls it.
 # The tag is pinned; Renovate bumps it.
 #
-# The library folders come straight from the NAS using Docker's own CIFS
-# (SMB) volumes, so nothing needs mounting on the host. Step 1 only reads,
-# so both shares are mounted read-only ("ro").
+# Everything Glossbox keeps lives in plain folders you can see and back up:
+#   ./config   database and cover thumbnails
+#   ./logs     log files and scan reports
+#   ./backups  backup zips (or point this at the NAS, see the end of the file)
+# Create them before the first start so your user (uid 1000) owns them:
+#   mkdir -p config logs backups
 #
-# Copy .env.example to .env, fill in the NAS details, then:
+# The library folders come straight from the NAS using Docker's own CIFS
+# (SMB) volumes, so nothing needs mounting on the host. Glossbox only reads
+# them for now, so they are mounted read-only ("ro").
+#
+# Copy .env.example to .env, fill it in, then:
 #   docker compose up -d
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.1.3
+    image: ghcr.io/ashenkeep/glossbox:0.1.4
     container_name: glossbox
     restart: unless-stopped
     ports:
@@ -25,20 +32,17 @@ services:
       GLOSSBOX_SCAN_INTERVAL_MINUTES: ${GLOSSBOX_SCAN_INTERVAL_MINUTES:-60}
       GLOSSBOX_COVER_WIDTH: ${GLOSSBOX_COVER_WIDTH:-600}
       GLOSSBOX_LOG_RETENTION_DAYS: ${GLOSSBOX_LOG_RETENTION_DAYS:-14}
+      GLOSSBOX_BACKUP_INTERVAL_HOURS: ${GLOSSBOX_BACKUP_INTERVAL_HOURS:-24}
+      GLOSSBOX_BACKUP_KEEP: ${GLOSSBOX_BACKUP_KEEP:-7}
+      GLOSSBOX_BACKUP_INCLUDE_COVERS: ${GLOSSBOX_BACKUP_INCLUDE_COVERS:-false}
     volumes:
-      - glossbox_config:/config
-      # Log files and scan reports, in a plain folder next to this compose
-      # file so you can read them on the host. Create it before the first
-      # start (mkdir logs) so it is owned by your user, not root; the app runs
-      # as uid 1000 and must be able to write there.
+      - ./config:/config
       - ./logs:/logs
+      - ./backups:/backups
       - magazines:/library/magazines:ro
       - comics:/library/comics:ro
 
 volumes:
-  # Database and cover thumbnails. Small; keep it on local disk.
-  glossbox_config:
-
   # The app runs as uid/gid 1000 inside the image, so the shares are
   # presented as owned by 1000 (uid=1000,gid=1000 below).
   magazines:
@@ -54,3 +58,14 @@ volumes:
       type: cifs
       device: ${NAS_COMICS_SHARE:?set NAS_COMICS_SHARE in .env}
       o: "addr=${NAS_ADDRESS},username=${NAS_USERNAME},password=${NAS_PASSWORD},vers=3.0,uid=1000,gid=1000,ro,file_mode=0444,dir_mode=0555"
+
+  # To keep backups on the NAS instead of ./backups: uncomment this volume,
+  # change "./backups:/backups" above to "backups_nas:/backups", and set the
+  # NAS_BACKUP_* values in .env. It must be read-WRITE (no "ro"), so use a NAS
+  # user that can write to that share only.
+  # backups_nas:
+  #   driver: local
+  #   driver_opts:
+  #     type: cifs
+  #     device: ${NAS_BACKUP_SHARE:?set NAS_BACKUP_SHARE in .env}
+  #     o: "addr=${NAS_ADDRESS},username=${NAS_BACKUP_USERNAME:?set NAS_BACKUP_USERNAME in .env},password=${NAS_BACKUP_PASSWORD:?set NAS_BACKUP_PASSWORD in .env},vers=3.0,uid=1000,gid=1000,file_mode=0640,dir_mode=0750"

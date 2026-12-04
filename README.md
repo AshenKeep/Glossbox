@@ -32,7 +32,9 @@ will also handle downloads, to replace Pressarr.
   `Wired/2026/Summer - Wired 2026-06.pdf`. The naming format will be
   configurable from the admin page later.
 - Rescans are quick: unchanged files (same size and modified time) are skipped.
-- Covers are stored as small JPEG thumbnails under `/config/covers`.
+- Covers are stored as small JPEG thumbnails under `config/covers`.
+- Scheduled, consistent backups of the database, with restore from the web
+  page or the command line (see [Backups](#backups-and-restore)).
 - Status page at `/`: library counts, last scan results, recently added
   covers, files that failed to read (with a plain-English reason), and a
   **Scan now** button.
@@ -52,10 +54,10 @@ will also handle downloads, to replace Pressarr.
 The image is published to `ghcr.io/ashenkeep/glossbox` by GitHub Actions, so
 you only pull it. There is no building on your server.
 
-1. Copy the example settings, and create the logs folder:
-   `cp .env.example .env && mkdir logs`
-   Creating `logs` yourself makes your user (uid 1000) its owner. If Docker
-   creates it, root owns it, and Glossbox cannot write its log files.
+1. Copy the example settings, and create the data folders:
+   `cp .env.example .env && mkdir -p config logs backups`
+   Creating them yourself makes your user (uid 1000) their owner. If Docker
+   creates them, root owns them, and Glossbox cannot write there.
 2. Edit `.env` and fill in your NAS address, share paths and a read-only NAS user.
 3. If the GitHub package is private, log in once (see
    [Pulling a private image](#pulling-a-private-image)).
@@ -68,7 +70,15 @@ you only pull it. There is no building on your server.
    Use `http://`, not `https://`. Glossbox serves plain HTTP; HTTPS comes from
    a reverse proxy in front of it when it is exposed.
 
-Docker connects the NAS shares itself (CIFS volumes in `docker-compose.yml`),
+Everything Glossbox keeps is in plain folders next to the compose file:
+
+| Folder | Inside the container | Holds |
+|---|---|---|
+| `./config` | `/config` | `glossbox.db` (the index, users and settings) and `covers/` |
+| `./logs` | `/logs` | Log files and scan reports |
+| `./backups` | `/backups` | Backup zips (can be a NAS share instead, see [Backups](#backups-and-restore)) |
+
+Docker connects the library shares itself (CIFS volumes in `docker-compose.yml`),
 so nothing has to be mounted on the host. If a share fails to mount, check the
 share path and credentials. On some hosts the `cifs-utils` package also needs
 to be installed.
@@ -130,6 +140,10 @@ explanation.
 | `GLOSSBOX_COVER_WIDTH` | `600` | Cover thumbnail width in pixels (minimum 100) |
 | `GLOSSBOX_LOG_DIR` | `/logs` | Where log files and scan reports are written |
 | `GLOSSBOX_LOG_RETENTION_DAYS` | `14` | Days of log files and scan reports to keep (minimum 1) |
+| `GLOSSBOX_BACKUP_DIR` | `/backups` | Where backup zips are written |
+| `GLOSSBOX_BACKUP_INTERVAL_HOURS` | `24` | Make a backup when the newest is older than this; `0` = manual only |
+| `GLOSSBOX_BACKUP_KEEP` | `7` | Number of backups to keep (minimum 1) |
+| `GLOSSBOX_BACKUP_INCLUDE_COVERS` | `false` | Also back up cover thumbnails |
 
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
@@ -157,6 +171,49 @@ Glossbox writes readable logs to the `logs` folder next to your compose file
 - If the folder is missing or not writable, Glossbox logs to the console only,
   and the Logs page shows a warning.
 
+## Backups and restore
+
+Glossbox backs up its database on a schedule (every 24 hours by default) and
+keeps the newest 7. Each backup is one zip in the backups folder:
+
+- `glossbox.db`: a consistent snapshot, taken with SQLite's online backup, so
+  it is safe while Glossbox is running and scanning.
+- `manifest.json`: Glossbox version, schema version, time, and counts.
+- `covers/`: only with `GLOSSBOX_BACKUP_INCLUDE_COVERS=true`. Covers are left
+  out by default because a rescan rebuilds them.
+
+A backup is written under a temporary name and only renamed when complete, so
+an interrupted backup (for example the NAS dropping) never looks like a good
+one. The status page shows when the last backup ran, and warns if backups are
+failing or overdue.
+
+**On the Backups page** (`/backups`) you can see the schedule, **Back up now**,
+download any backup, or **Restore** one. Restoring:
+
+1. asks you to type `RESTORE` to confirm,
+2. pauses scans and backups, and makes a fresh backup of the current state
+   first, so you can undo the restore,
+3. keeps the current database as `config/glossbox.db.before-restore-<time>`,
+4. replaces the database with the backup's copy. Your library files are never
+   touched. Run a scan afterwards so the index catches up.
+
+A restore is refused while a scan is running, and a backup made by a newer
+Glossbox (newer database schema) is refused until you upgrade.
+
+**From the command line,** for example when the web page won't start:
+
+```
+docker compose stop glossbox
+docker compose run --rm glossbox backups                      # list them
+docker compose run --rm glossbox restore <backup-file> --yes  # restore one
+docker compose start glossbox
+```
+
+**Backups on the NAS:** the end of `docker-compose.yml` has a commented-out
+CIFS volume for this. Uncomment it, point `/backups` at it, and set the
+`NAS_BACKUP_*` values in `.env`. It needs a read-write share, so give it a NAS
+user that can write to that share only.
+
 ## Web page and API (Step 1, read-only, no login)
 
 | Method | Path | What it does |
@@ -166,6 +223,12 @@ Glossbox writes readable logs to the `logs` folder next to your compose file
 | GET | `/logs/view?file=` | Read a log file or scan report in the browser |
 | GET | `/logs/download?file=` | Download one log file |
 | GET | `/logs/download-all` | Download every log file as one zip |
+| GET | `/backups` | Backups: schedule, list, back up now (HTML) |
+| GET | `/backups/restore?file=` | Restore page for one backup, with confirmation (HTML) |
+| GET | `/backups/download?file=` | Download one backup |
+| GET | `/api/v1/backups` | List backups (JSON) |
+| POST | `/api/v1/backup` | Make a backup now |
+| POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |
 | GET | `/healthz` | Health check (used by the Docker `HEALTHCHECK`) |
 | GET | `/api/v1/stats` | Item counts per library, and the last scan of each |
 | GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |
@@ -183,6 +246,9 @@ Inside the container (`docker compose exec glossbox glossbox <command>`):
 | `glossbox serve` | Run the web server and scheduled scans (the default) |
 | `glossbox scan [--library NAME]` | Scan once and print a summary |
 | `glossbox stats` | Print item counts per library |
+| `glossbox backup` | Make a backup now |
+| `glossbox backups` | List backups |
+| `glossbox restore <file> --yes` | Restore a backup (stop the running container first) |
 
 ## Roadmap
 

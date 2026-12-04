@@ -18,26 +18,51 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel
 
-from glossbox import __version__, db, logpages, statuspage
+from glossbox import __version__, backup, backuppages, db, logpages, statuspage
+from glossbox.backup import BackupRunner
 from glossbox.config import Settings
 from glossbox.scanner import Scanner
 
 log = logging.getLogger(__name__)
 
 
-class Scheduler:
-    """Runs a scan on start-up (optional) and then every N minutes."""
+class RestoreRequest(BaseModel):
+    file: str
+    confirm: str = ""
 
-    def __init__(self, settings: Settings, scanner: Scanner):
+
+class Scheduler:
+    """Runs a scan on start-up (optional) and then every N minutes, and makes a
+    backup whenever the newest one is older than GLOSSBOX_BACKUP_INTERVAL_HOURS."""
+
+    BACKUP_CHECK_SECONDS = 600
+
+    def __init__(self, settings: Settings, scanner: Scanner, backups: BackupRunner):
         self.settings = settings
         self.scanner = scanner
+        self.backups = backups
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="scan-scheduler", daemon=True)
         self._thread.start()
+        threading.Thread(target=self._run_backups, name="backup-scheduler", daemon=True).start()
+
+    def _run_backups(self) -> None:
+        # Small delay so a start-up scan gets going first.
+        if self._stop.wait(60):
+            return
+        while True:
+            try:
+                if self.backups.due() and not self.scanner.running:
+                    self.backups.run()
+            except Exception:  # noqa: BLE001 - keep the scheduler alive
+                log.exception("Scheduled backup failed")
+            if self._stop.wait(self.BACKUP_CHECK_SECONDS):
+                return
 
     def stop(self) -> None:
         self._stop.set()
@@ -69,7 +94,9 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     settings.covers_dir.mkdir(parents=True, exist_ok=True)
 
     scanner = Scanner(settings)
-    scheduler = Scheduler(settings, scanner)
+    backups = BackupRunner(settings)
+    scheduler = Scheduler(settings, scanner, backups)
+    restore_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -81,6 +108,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     app = FastAPI(title="Glossbox", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.scanner = scanner
+    app.state.backups = backups
 
     def query(sql: str, params: tuple = ()) -> list[dict]:
         c = db.connect(settings.db_path)
@@ -111,6 +139,29 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         )
         return libraries, last_runs
 
+    def backup_note() -> str:
+        from datetime import UTC, datetime
+        from html import escape
+
+        if not backup.backup_dir_ok(settings):
+            return (
+                "<p><span class='st st-failed'>Backups cannot be written</span> "
+                "Check the backups mount. <a href='/backups'>Details</a></p>"
+            )
+        if backups.last_error:
+            return (
+                "<p><span class='st st-failed'>Last backup failed</span> "
+                f"{escape(backups.last_error)} <a href='/backups'>Details</a></p>"
+            )
+        latest = backup.latest_backup(settings)
+        if latest is None:
+            return "<p class=muted>No backups yet. <a href='/backups'>Backups</a></p>"
+        hours = (datetime.now(UTC) - latest.created).total_seconds() / 3600
+        age = f"{hours * 60:.0f} minutes" if hours < 1 else f"{hours:.0f} hours"
+        stale = settings.backup_interval_hours and hours > settings.backup_interval_hours * 2
+        badge = "<span class='st st-warning'>overdue</span> " if stale else ""
+        return f"<p class=muted>{badge}Last backup {age} ago. <a href='/backups'>Backups</a></p>"
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> HTMLResponse:
         libraries, last_runs = library_stats()
@@ -137,6 +188,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             last_scans=last_runs,
             recent=recent,
             errors=errors,
+            backup_note=backup_note(),
         )
         return HTMLResponse(page)
 
@@ -172,6 +224,100 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{logpages.zip_name()}"'},
         )
+
+    # ---- backups -----------------------------------------------------------
+
+    @app.get("/backups", response_class=HTMLResponse, include_in_schema=False)
+    def backups_index() -> HTMLResponse:
+        return HTMLResponse(
+            backuppages.render_index(
+                settings,
+                __version__,
+                backup.list_backups(settings),
+                backup.backup_dir_ok(settings),
+                backups.running or restore_lock.locked(),
+                backups.last_error,
+            )
+        )
+
+    @app.get("/backups/restore", response_class=HTMLResponse, include_in_schema=False)
+    def backups_restore_page(file: str) -> HTMLResponse:
+        try:
+            return HTMLResponse(backuppages.render_restore(settings, __version__, file))
+        except backup.BackupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+
+    @app.get("/backups/download", include_in_schema=False)
+    def backups_download(file: str) -> FileResponse:
+        try:
+            path = backup.resolve_backup(settings, file)
+        except backup.BackupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        return FileResponse(path, media_type="application/zip", filename=path.name)
+
+    @app.get("/api/v1/backups")
+    def backups_list() -> dict:
+        return {
+            "folder": str(settings.backup_dir),
+            "folder_writable": backup.backup_dir_ok(settings),
+            "running": backups.running,
+            "last_error": backups.last_error,
+            "backups": [
+                {"file": b.name, "size": b.size, "created": b.created.isoformat()}
+                for b in backup.list_backups(settings)
+            ],
+        }
+
+    @app.post("/api/v1/backup")
+    def backup_now() -> dict:
+        if restore_lock.locked():
+            raise HTTPException(status_code=409, detail="a restore is in progress")
+        if backups.running:
+            raise HTTPException(status_code=409, detail="a backup is already running")
+        info = backups.run()
+        if info is None:
+            raise HTTPException(status_code=500, detail=backups.last_error or "backup failed")
+        return {"file": info.name, "size": info.size}
+
+    @app.post("/api/v1/backups/restore")
+    def backup_restore(body: RestoreRequest) -> dict:
+        name = body.file
+        if body.confirm != "RESTORE":
+            raise HTTPException(status_code=400, detail='confirm must be "RESTORE"')
+        try:
+            backup.resolve_backup(settings, name)
+        except backup.BackupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        if not restore_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="a restore is already in progress")
+        # Pause scans and backups for the duration.
+        if not scanner._lock.acquire(blocking=False):
+            restore_lock.release()
+            raise HTTPException(status_code=409, detail="a scan is running; try again after it")
+        try:
+            # Safety net first: a backup of the current state, so the restore can be undone.
+            safety = backups.run()
+            if safety is None:
+                raise HTTPException(
+                    status_code=500,
+                    detail="could not make a safety backup first, so nothing was restored: "
+                    + (backups.last_error or "unknown error"),
+                )
+            try:
+                kept = backup.restore_backup(settings, name)
+            except backup.BackupError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+            conn = db.connect(settings.db_path)
+            try:
+                db.migrate(conn)  # bring an older backup's schema up to date
+                db.sync_libraries(conn, settings.libraries)
+            finally:
+                conn.close()
+            log.warning("Restored backup %s (previous database kept as %s)", name, kept.name)
+            return {"restored": name, "safety_backup": safety.name, "previous_db": kept.name}
+        finally:
+            scanner._lock.release()
+            restore_lock.release()
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> Response:

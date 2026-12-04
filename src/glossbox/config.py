@@ -97,6 +97,10 @@ class Settings:
     cover_width: int = 600
     log_dir: Path = Path("/logs")
     log_retention_days: int = 14
+    backup_dir: Path = Path("/backups")
+    backup_interval_hours: int = 24
+    backup_keep: int = 7
+    backup_include_covers: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -128,4 +132,10 @@ class Settings:
             cover_width=_int("GLOSSBOX_COVER_WIDTH", 600, minimum=100),
             log_dir=Path(os.environ.get("GLOSSBOX_LOG_DIR", "/logs").strip() or "/logs"),
             log_retention_days=_int("GLOSSBOX_LOG_RETENTION_DAYS", 14, minimum=1),
+            backup_dir=Path(
+                os.environ.get("GLOSSBOX_BACKUP_DIR", "/backups").strip() or "/backups"
+            ),
+            backup_interval_hours=_int("GLOSSBOX_BACKUP_INTERVAL_HOURS", 24, minimum=0),
+            backup_keep=_int("GLOSSBOX_BACKUP_KEEP", 7, minimum=1),
+            backup_include_covers=_bool("GLOSSBOX_BACKUP_INCLUDE_COVERS", False),
         )

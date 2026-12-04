@@ -1,4 +1,4 @@
-"""Command line: `glossbox serve`, `glossbox scan`, `glossbox stats`."""
+"""Command line: serve, scan, stats, backup, backups, restore."""
 
 from __future__ import annotations
 
@@ -82,6 +82,60 @@ def cmd_stats(settings: Settings, _args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(settings: Settings, _args: argparse.Namespace) -> int:
+    from glossbox.backup import BackupError, create_backup
+
+    _prepare(settings)
+    try:
+        info = create_backup(settings)
+    except BackupError as exc:
+        print(f"Backup failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Backup written: {info.path}")
+    return 0
+
+
+def cmd_backups(settings: Settings, _args: argparse.Namespace) -> int:
+    from glossbox.backup import list_backups
+
+    backups = list_backups(settings)
+    if not backups:
+        print(f"No backups in {settings.backup_dir}")
+        return 0
+    for b in backups:
+        print(f"{b.name}  {b.created:%Y-%m-%d %H:%M} UTC  {b.size / 1048576:.1f} MB")
+    return 0
+
+
+def cmd_restore(settings: Settings, args: argparse.Namespace) -> int:
+    from glossbox.backup import BackupError, create_backup, restore_backup
+
+    if not args.yes:
+        print(
+            "Restore replaces the current database with the backup.\n"
+            "Stop the running Glossbox container first, then run this again with --yes:\n"
+            "  docker compose stop glossbox\n"
+            f"  docker compose run --rm glossbox restore {args.file} --yes\n"
+            "  docker compose start glossbox",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        if settings.db_path.exists():
+            safety = create_backup(settings)
+            print(f"Safety backup of the current state: {safety.name}")
+        kept = restore_backup(settings, args.file)
+    except BackupError as exc:
+        print(f"Restore failed: {exc}", file=sys.stderr)
+        return 1
+    _prepare(settings)  # bring an older backup's schema up to date
+    print(f"Restored {args.file}.")
+    if kept != settings.db_path:
+        print(f"Previous database kept as {kept}")
+    print("Start Glossbox and run a scan so the index catches up with your files.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="glossbox", description="Glossbox library server")
     parser.add_argument("--version", action="version", version=f"glossbox {__version__}")
@@ -90,6 +144,11 @@ def main(argv: list[str] | None = None) -> int:
     scan = sub.add_parser("scan", help="scan libraries once and exit")
     scan.add_argument("--library", help="only scan the library with this name")
     sub.add_parser("stats", help="print item counts per library")
+    sub.add_parser("backup", help="make a backup now")
+    sub.add_parser("backups", help="list backups")
+    restore = sub.add_parser("restore", help="restore a backup (stop the app first)")
+    restore.add_argument("file", help="backup file name, as shown by `glossbox backups`")
+    restore.add_argument("--yes", action="store_true", help="confirm the restore")
     args = parser.parse_args(argv)
 
     try:
@@ -99,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         return 78  # EX_CONFIG
     log_file = setup_logging(
         settings.log_level,
-        settings.log_dir if args.command != "stats" else None,
+        settings.log_dir if args.command not in {"stats", "backups"} else None,
         settings.log_retention_days,
     )
     logging.getLogger("glossbox").info(
@@ -109,7 +168,14 @@ def main(argv: list[str] | None = None) -> int:
         f", logging to {log_file}" if log_file else "",
     )
 
-    commands = {"serve": cmd_serve, "scan": cmd_scan, "stats": cmd_stats}
+    commands = {
+        "serve": cmd_serve,
+        "scan": cmd_scan,
+        "stats": cmd_stats,
+        "backup": cmd_backup,
+        "backups": cmd_backups,
+        "restore": cmd_restore,
+    }
     return commands[args.command](settings, args)
 
 

@@ -4,6 +4,40 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.4] - 2026-12-04
+
+### Changed
+- **The config folder is now a plain mounted folder**, `./config:/config`, like
+  `./logs`, instead of a hidden named Docker volume. It holds the database
+  and cover thumbnails. See the upgrade note below to keep your existing
+  index.
+- The image no longer declares `VOLUME /config`, so Docker can never create a
+  hidden anonymous volume for it.
+
+### Added
+- **Scheduled backups** to a mountable `/backups` folder
+  (`GLOSSBOX_BACKUP_DIR`), every `GLOSSBOX_BACKUP_INTERVAL_HOURS` (default 24),
+  keeping the newest `GLOSSBOX_BACKUP_KEEP` (default 7). Each backup is a zip
+  with a consistent SQLite snapshot and a manifest. Cover thumbnails are
+  included only with `GLOSSBOX_BACKUP_INCLUDE_COVERS=true`. Backups are
+  written under a temporary name and renamed when complete.
+- **Restore** from the new Backups page (type `RESTORE` to confirm). It makes
+  a safety backup of the current state first, keeps the previous database as
+  `glossbox.db.before-restore-<time>`, upgrades an older backup's schema, and
+  is refused while a scan runs or for backups from a newer Glossbox.
+- **Backups page** (`/backups`): schedule, list, Back up now, download,
+  restore.
+- CLI: `glossbox backup`, `glossbox backups`, `glossbox restore <file> --yes`.
+- The status page shows the age of the last backup, and warns when backups
+  fail, are overdue, or the folder is not writable.
+- `docker-compose.yml` has a commented-out CIFS volume for keeping backups on
+  the NAS.
+
+### Upgrade from 0.1.3
+The old named volume still holds your existing index. Either copy it into
+`./config` (the steps are in the release instructions), or start with an
+empty `./config` and let the first scan rebuild the index.
+
 ## [0.1.3] - 2026-12-04
 
 ### Changed
