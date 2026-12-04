@@ -72,7 +72,12 @@ def _library_menu(libraries: list[dict], current: dict | None) -> str:
 
 
 def _admin_menu(active: str | None) -> str:
-    links = [("/admin", "Status"), ("/logs", "Logs"), ("/backups", "Backups")]
+    links = [
+        ("/admin", "Status"),
+        ("/admin/libraries", "Libraries"),
+        ("/logs", "Logs"),
+        ("/backups", "Backups"),
+    ]
     items = "".join(
         f"<a href='{href}' class='{'on' if href == active else ''}'>{label}</a>"
         for href, label in links

@@ -52,7 +52,7 @@ def test_library_series_item_pages(settings: Settings):
     with _scanned(settings) as client:
         lib = client.get("/", follow_redirects=True)
         assert lib.status_code == 200
-        assert "Space Rangers" in lib.text
+        assert "Comics" in lib.text  # folders view: top-level folders
         assert "Main" in lib.text  # library dropdown
         assert client.get(lib.url.path, params={"q": "space"}).status_code == 200
         assert client.get(lib.url.path, params={"sort": "recent"}).status_code == 200

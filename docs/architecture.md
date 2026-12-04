@@ -30,7 +30,9 @@
 | `src/glossbox/covers.py` | Saves and deletes cover thumbnails |
 | `src/glossbox/app.py` | Web app and the scan scheduler |
 | `src/glossbox/layout.py` | Shared page frame: top bar, library switcher, search, Admin menu, theme toggle, icons |
-| `src/glossbox/ui.py` | Library grid, series and issue pages |
+| `src/glossbox/browse.py` | The four browse views (folders, titles, series folders, all issues) and their per-library settings |
+| `src/glossbox/librarypages.py` | Admin → Libraries: which views each library offers |
+| `src/glossbox/ui.py` | The issue details page |
 | `src/glossbox/reader.py` | The reader page shell (behaviour is in `static/reader.js`) |
 | `src/glossbox/pages.py` | Serves pages to the reader: render, resize, disk cache |
 | `src/glossbox/static/` | `app.css` (site style), `reader.css` and `reader.js` (the reader) |
@@ -82,6 +84,18 @@ The `meta_source` column records where an item's metadata came from
   ("partly damaged").
 - Nothing is extracted to disk. Only the cover image and `ComicInfo.xml`
   are read into memory, and each with a size cap.
+
+## Browsing
+
+- Browse views are built from the index, never by listing the NAS, so they
+  are quick on large libraries. The Folders view works out the folders from
+  each item's path; the only disk check is for folder art (`folder.jpg`
+  and similar), remembered for 10 minutes.
+- Per-library view settings are stored in the `settings` table as
+  `library.<id>.views` (JSON), so they are included in backups.
+- The last library and each library's last view are kept in browser
+  cookies (`glossbox_library`, `glossbox_view_<id>`). With logins they will
+  move to the user's account.
 
 ## The web reader
 

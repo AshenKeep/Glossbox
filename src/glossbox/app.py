@@ -14,15 +14,29 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from glossbox import __version__, backup, backuppages, db, layout, logpages, reader, statuspage, ui
+from glossbox import (
+    __version__,
+    backup,
+    backuppages,
+    browse,
+    db,
+    layout,
+    librarypages,
+    logpages,
+    reader,
+    statuspage,
+    ui,
+)
 from glossbox.backup import BackupRunner
 from glossbox.config import Settings
 from glossbox.pages import PageError, PageService
@@ -39,6 +53,18 @@ MEDIA_TYPES = {
     ".cbt": "application/x-cbt",
     ".epub": "application/epub+zip",
 }
+
+
+class ViewSettings(BaseModel):
+    enabled: list[str]
+    default: str
+
+
+# Folder art files, checked in this order (Ubooquity, Kodi and Plex conventions).
+FOLDER_ART = ("folder.jpg", "folder.png", "cover.jpg", "cover.png", "poster.jpg", "poster.png")
+FOLDER_ART_TTL = 600  # seconds to remember whether a folder has art
+LIB_COOKIE = "glossbox_library"
+COOKIE_AGE = 365 * 24 * 3600
 
 
 class RestoreRequest(BaseModel):
@@ -210,42 +236,154 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             raise HTTPException(status_code=404, detail="file not found on disk")
         return path
 
+    art_cache: dict[tuple[int, str], tuple[float, Path | None]] = {}
+
+    def folder_art(lib: dict, rel_dir: str) -> Path | None:
+        """folder.jpg (or similar) in a library folder, if there is one."""
+        key = (int(lib["id"]), rel_dir)
+        hit = art_cache.get(key)
+        if hit and time.monotonic() - hit[0] < FOLDER_ART_TTL:
+            return hit[1]
+        root = Path(lib["path"]).resolve()
+        folder = (root / rel_dir).resolve()
+        found = None
+        if folder == root or root in folder.parents:
+            for name in FOLDER_ART:
+                candidate = folder / name
+                try:
+                    if candidate.is_file():
+                        found = candidate
+                        break
+                except OSError:
+                    break
+        if len(art_cache) > 5000:
+            art_cache.clear()
+        art_cache[key] = (time.monotonic(), found)
+        return found
+
+    def view_cookie(lib_id: int) -> str:
+        return f"glossbox_view_{int(lib_id)}"
+
+    def remember(response: Response, lib_id: int, view: str | None = None) -> Response:
+        response.set_cookie(LIB_COOKIE, str(int(lib_id)), max_age=COOKIE_AGE, samesite="lax")
+        if view:
+            response.set_cookie(view_cookie(lib_id), view, max_age=COOKIE_AGE, samesite="lax")
+        return response
+
+    def lib_config(lib_id: int) -> dict:
+        c = db.connect(settings.db_path)
+        try:
+            return browse.view_config(c, lib_id)
+        finally:
+            c.close()
+
     @app.get("/", include_in_schema=False)
-    def index() -> RedirectResponse:
+    def index(request: Request) -> RedirectResponse:
         libs = nav_libraries()
-        target = f"/library/{int(libs[0]['id'])}" if libs else "/admin"
-        return RedirectResponse(target, status_code=302)
+        if not libs:
+            return RedirectResponse("/admin", status_code=302)
+        wanted = request.cookies.get(LIB_COOKIE, "")
+        ids = {str(int(lib["id"])) for lib in libs}
+        target = wanted if wanted in ids else str(int(libs[0]["id"]))
+        return RedirectResponse(f"/library/{target}", status_code=302)
 
     @app.get("/library/{library_id}", response_class=HTMLResponse, include_in_schema=False)
     def library_view(
-        library_id: int, q: str = "", sort: str = "name", page: int = Query(1, ge=1)
-    ) -> HTMLResponse:
+        request: Request,
+        library_id: int,
+        view: str | None = None,
+        path: str | None = None,
+        q: str = "",
+        sort: str = "name",
+        page: int = Query(1, ge=1),
+    ) -> Response:
         lib = get_library(library_id)
-        c = db.connect(settings.db_path)
-        try:
-            body = ui.library_page(c, lib, q=q, sort=sort, page=page)
-        finally:
-            c.close()
-        return wrap(lib["name"], body, current_library=lib, search=q)
+        config = lib_config(library_id)
+        chosen = browse.resolve_view(config, view, request.cookies.get(view_cookie(library_id)))
+        pg = browse.Page(lib, config, chosen, sort, page, q)
 
-    @app.get("/library/{library_id}/series", response_class=HTMLResponse, include_in_schema=False)
-    def series_view(library_id: int, name: str) -> HTMLResponse:
-        lib = get_library(library_id)
+        def art_url(rel_dir: str) -> str | None:
+            if folder_art(lib, rel_dir) is None:
+                return None
+            return f"/library/{int(lib['id'])}/folder-art?" + urlencode({"path": rel_dir})
+
         c = db.connect(settings.db_path)
         try:
-            body = ui.series_page(c, lib, name)
+            if chosen == "folders":
+                body = browse.folders_page(c, pg, path or "", art_url)
+            elif chosen == "series":
+                body = browse.series_folders_page(c, pg, None if path is None else path)
+            elif chosen == "titles":
+                body = browse.titles_page(c, pg)
+            else:
+                body = browse.issues_page(c, pg)
         finally:
             c.close()
         if body is None:
-            raise HTTPException(status_code=404, detail="no such series")
-        return wrap(name, body, current_library=lib)
+            raise HTTPException(status_code=404, detail="no such folder")
+        title = lib["name"] if not path else f"{path.strip('/').rsplit('/', 1)[-1]} · {lib['name']}"
+        return remember(wrap(title, body, current_library=lib, search=q), library_id, chosen)
+
+    @app.get("/library/{library_id}/folder-art", include_in_schema=False)
+    def folder_art_file(library_id: int, path: str = "") -> FileResponse:
+        lib = get_library(library_id)
+        art = folder_art(lib, path.strip("/"))
+        if art is None:
+            raise HTTPException(status_code=404, detail="no folder art")
+        return FileResponse(art, headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/library/{library_id}/series", response_class=HTMLResponse, include_in_schema=False)
+    def title_view(
+        library_id: int, name: str, year: int | None = None, sort: str = "name"
+    ) -> Response:
+        lib = get_library(library_id)
+        config = lib_config(library_id)
+        pg = browse.Page(lib, config, "titles", sort, 1)
+        c = db.connect(settings.db_path)
+        try:
+            body = browse.title_page(c, pg, name, year)
+        finally:
+            c.close()
+        if body is None:
+            raise HTTPException(status_code=404, detail="no such title")
+        return remember(wrap(name, body, current_library=lib), library_id)
 
     @app.get("/item/{item_id}", response_class=HTMLResponse, include_in_schema=False)
-    def item_view(item_id: int) -> HTMLResponse:
+    def item_view(request: Request, item_id: int) -> Response:
         item = get_item(item_id)
         lib = get_library(item["library_id"])
+        config = lib_config(lib["id"])
+        view = browse.resolve_view(config, None, request.cookies.get(view_cookie(lib["id"])))
+        crumbs = browse.item_crumbs(item, lib, view)
         title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
-        return wrap(title, ui.item_page(item, lib), current_library=lib)
+        return remember(
+            wrap(title, ui.item_page(item, lib, crumbs), current_library=lib), lib["id"]
+        )
+
+    # -- admin: library settings ---------------------------------------------
+
+    @app.get("/admin/libraries", response_class=HTMLResponse, include_in_schema=False)
+    def libraries_admin() -> HTMLResponse:
+        libs = query("SELECT * FROM libraries ORDER BY name")
+        configs = {int(lib["id"]): lib_config(lib["id"]) for lib in libs}
+        return wrap("Libraries", librarypages.render(libs, configs), active="/admin/libraries")
+
+    @app.get("/api/v1/libraries")
+    def list_libraries() -> list[dict]:
+        libs = query("SELECT id, name, kind, path FROM libraries ORDER BY name")
+        return [lib | {"views": lib_config(lib["id"])} for lib in libs]
+
+    @app.put("/api/v1/libraries/{library_id}/views")
+    def set_views(library_id: int, body: ViewSettings) -> dict:
+        get_library(library_id)
+        c = db.connect(settings.db_path)
+        try:
+            browse.save_view_config(c, library_id, body.enabled, body.default)
+            return browse.view_config(c, library_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        finally:
+            c.close()
 
     @app.get("/item/{item_id}/download", include_in_schema=False)
     def item_download(item_id: int) -> FileResponse:

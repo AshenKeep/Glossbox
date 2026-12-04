@@ -4,6 +4,38 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.7] - 2026-12-05
+
+### Added
+- **Browse views**, chosen per library by an admin. Readers switch between
+  the views that are on with tabs above the covers:
+  - **Folders** (default): the folders exactly as they are on disk, like
+    Ubooquity. Playboy → 2020 → issues, with breadcrumbs back up each level.
+    A folder uses `folder.jpg`, `folder.png`, `cover.jpg`, `cover.png`,
+    `poster.jpg` or `poster.png` from inside it as its cover if there is one,
+    otherwise the newest issue's cover.
+  - **Titles**: grouped by title or series from the files' metadata, then by
+    year, then issues, like Kavita and Audiobookshelf's Series page. A
+    misfiled issue still shows with its title. Magazine issues are named by
+    month ("March 2020") or edition ("Summer 2021"); comics by number ("#7").
+  - **Series folders**: every folder that holds files is a series, at any
+    depth, like Komga.
+  - **All issues**: every issue in one grid, like Audiobookshelf's Library
+    page.
+- Sorting in every view: name A–Z / Z–A, recently added, newest release.
+- Search from the top bar searches inside the folder you are in (Folders
+  view) or the whole library.
+- **Admin → Libraries** (`/admin/libraries`): turn views on or off per
+  library and pick the one that opens first. Also on the API as
+  `GET /api/v1/libraries` and `PUT /api/v1/libraries/<id>/views`.
+- An issue's breadcrumbs follow the view you browse with (folder path,
+  title and year, or series folder).
+
+### Fixed
+- The Glossbox logo, and opening the site fresh, always went to the first
+  library (Comics). They now go back to the library you used last, in the
+  view you used last. Both are remembered in a browser cookie.
+
 ## [0.1.6] - 2026-12-04
 
 ### Added

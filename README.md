@@ -52,11 +52,23 @@ will also handle downloads, to replace Pressarr.
 - Scheduled, consistent backups of the database, with restore from the web
   page or the command line (see [Backups](#backups-and-restore)).
 - **Web interface** (light and dark, works on phones):
-  - A **library switcher** in the top bar, like Audiobookshelf. Each library
-    shows a cover grid grouped by series or title, with search, sorting
-    (name, recently added, year) and pages of 60.
-  - Series pages list issues in order; an issue page has the cover, details,
-    any warning or error, and **Read** and **Download** buttons.
+  - A **library switcher** in the top bar, like Audiobookshelf. Glossbox
+    goes back to the library and view you used last.
+  - Four ways to browse, chosen per library under **Admin → Libraries**;
+    readers switch between them with tabs:
+
+    | View | What you see | Like |
+    |---|---|---|
+    | **Folders** (default) | The folders as they are on disk: Playboy → 2020 → issues | Ubooquity |
+    | **Titles** | Title or series from the metadata → year → issues | Kavita, Audiobookshelf series |
+    | **Series folders** | Every folder holding files is a series | Komga |
+    | **All issues** | Every issue in one grid | Audiobookshelf library |
+
+    Every view sorts by name, recently added or newest release. Folders use
+    `folder.jpg` / `cover.jpg` / `poster.jpg` (or `.png`) as their cover if
+    present, otherwise the newest issue's cover.
+  - An issue page has the cover, details, any warning or error, and **Read**
+    and **Download** buttons. Its breadcrumbs follow the view you browse with.
 - **Web reader** for PDFs and comic archives:
   - Modes: single page, two-page spread (cover alone, then pairs), vertical
     scroll. Fit screen, fit width or fit height. Left-to-right or
@@ -75,6 +87,8 @@ will also handle downloads, to replace Pressarr.
     done, percent, time left), last scan results, recently added covers,
     files that failed to read (with a plain-English reason), and the
     **Scan now / Retry failed / Full rescan** buttons.
+  - **Libraries** (`/admin/libraries`): which browse views each library offers
+    and which one opens first.
   - **Logs** and **Backups** pages, and the API docs.
 - When an archive's cover page is damaged, the next pages are tried and the
   item gets a warning instead of an error.
@@ -264,9 +278,11 @@ user that can write to that share only.
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/` | Opens the first library (or `/admin` if there are none) |
-| GET | `/library/{id}?q=&sort=&page=` | Library cover grid. `sort`: `name`, `recent`, `year` |
-| GET | `/library/{id}/series?name=` | Issues in one series |
+| GET | `/` | Opens the library you used last (or the first; `/admin` if there are none) |
+| GET | `/library/{id}?view=&path=&q=&sort=&page=` | Browse a library. `view`: `folders`, `titles`, `series`, `issues`. `path`: folder inside the library. `sort`: `name`, `name-desc`, `recent`, `released` |
+| GET | `/library/{id}/series?name=&year=` | Titles view: one title's years, or one year's issues |
+| GET | `/library/{id}/folder-art?path=` | A folder's `folder.jpg` (or similar) |
+| GET | `/admin/libraries` | Browse views per library (HTML) |
 | GET | `/item/{id}` | One issue: cover, details, Read and Download |
 | GET | `/item/{id}/download` | Download the original file |
 | GET | `/read/{id}` | Web reader |
@@ -278,6 +294,8 @@ user that can write to that share only.
 | GET | `/backups` | Backups: schedule, list, back up now (HTML) |
 | GET | `/backups/restore?file=` | Restore page for one backup, with confirmation (HTML) |
 | GET | `/backups/download?file=` | Download one backup |
+| GET | `/api/v1/libraries` | Libraries and their browse view settings |
+| PUT | `/api/v1/libraries/{id}/views` | Set views: JSON `{"enabled": ["folders", "titles"], "default": "folders"}` |
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |
