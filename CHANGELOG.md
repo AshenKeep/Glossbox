@@ -4,6 +4,52 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.6] - 2026-12-04
+
+### Added
+- **New web interface** with its own stylesheet (Tabler-style look, no Tabler
+  files used), light and dark themes, and a phone-friendly layout.
+- **Library switcher** in the top bar, like Audiobookshelf: pick a library
+  and its titles are shown as a cover grid, grouped by series or title, with
+  search, sorting (name, recently added, year) and pages of 60.
+- **Series and issue pages:** a series lists its issues in order; an issue
+  shows its cover, details, any warning or error, and **Read** and
+  **Download** buttons.
+- **Web reader** (`/read/<id>`) for PDFs, CBZ/CBR/CB7/CBT and the other
+  supported archives. Modes: single page, two-page spread (cover alone, then
+  pairs), and vertical scroll. Fit screen, fit width or fit height.
+  Left-to-right or right-to-left. Keyboard (arrows, Page Up/Down, Space,
+  Home/End, 1/2/3 for modes, F fit, R direction, Enter full screen, Esc back),
+  tap zones, a page slider, and controls that hide while you read. Mode, fit
+  and direction are remembered in the browser. Reading position is not saved
+  yet; that comes later.
+- **Page API:** `GET /api/v1/items/<id>/pages` (page count) and
+  `GET /api/v1/items/<id>/pages/<n>?w=<width>` (the page as a JPEG). The
+  server prepares pages at a few fixed widths and caches them in
+  `./config/cache/pages`, limited by the new `GLOSSBOX_PAGE_CACHE_MB`
+  (default 1024; 0 turns it off). A damaged page shows a placeholder
+  instead of breaking the reader.
+- **Scan progress bar** on the Admin status page: files done out of total,
+  percent and an estimated time left, updated every 2 seconds. The scanner
+  now counts the files first. Progress is also in `GET /api/v1/stats` and
+  written to the log every 2 minutes.
+- **Local time zone:** set `TZ` (for example `Australia/Perth`). Web pages,
+  log lines, scan reports and backup file names use local time, with the
+  zone shown. Times are still stored in UTC. Log files roll over at local
+  midnight.
+- **Cover fallback:** when the first page of an archive is damaged, the next
+  pages (up to 6) are tried, and the item gets a warning saying which page
+  was used. These files were errors before.
+- **Warnings by type** summary at the top of scan reports (wrong extension,
+  damaged files inside, cover replaced, other).
+
+### Changed
+- The status page moved to **`/admin`**; Status, Logs, Backups and API docs
+  are in the **Admin** menu at the top right. `/` now opens the first
+  library.
+- PDF rendering is serialised with a lock, because PDFium is not
+  thread-safe and the scanner and reader can now use it at the same time.
+
 ## [0.1.5] - 2026-12-04
 
 ### Added

@@ -2,15 +2,20 @@
 
 - zip: Python's built-in zipfile.
 - RAR, 7z, tar: libarchive (the library behind bsdtar) first.
-- Anything libarchive cannot open (for example older "solid" RAR files) falls
-  back to The Unarchiver's command-line tools, called directly: `lsar` to list
-  the contents and `unar` to stream single files out. Both are LGPL.
+- Anything libarchive cannot open or decode (for example older "solid" RAR
+  files) falls back to The Unarchiver's command-line tools, called directly:
+  `lsar` to list the contents and `unar` to stream single files out. Both are
+  LGPL.
 
 When the fallback was needed, `lsar -t` checks every file in the archive, so
 partly damaged archives are still indexed but flagged with a warning.
 
-Nothing is extracted to disk: only the cover image and ComicInfo.xml are read
-into memory.
+If the cover page itself is damaged, the next pages are tried in order and the
+first that decodes becomes the cover (with a warning saying so).
+
+The same sources (`open_source`) serve pages to the web reader.
+
+Nothing is extracted to disk: only the files asked for are read into memory.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import json
 import re
 import subprocess
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path
 
 from PIL import Image
@@ -33,101 +39,139 @@ from glossbox.formats.base import (
     parse_comicinfo,
 )
 
-
-def _pick_cover(names: list[str], cover_index: int | None) -> str | None:
-    images = sorted((n for n in names if is_image_name(n)), key=natural_key)
-    if not images:
-        return None
-    if cover_index is not None and 0 <= cover_index < len(images):
-        return images[cover_index]
-    return images[0]
+COVER_CANDIDATES = 6  # how many pages to try before giving up on a cover
+COMICINFO_LIMIT = 1024 * 1024
+LSAR_TIMEOUT = 120  # seconds to list an archive
+UNAR_TIMEOUT = 120  # seconds to pull one file out
+TEST_TIMEOUT = 600  # seconds to integrity-check a whole archive
 
 
-def _finish(meta: ItemMeta, image_count: int, cover_bytes: bytes | None) -> ItemMeta:
-    if image_count == 0:
-        raise FormatError("archive contains no images")
-    if not meta.page_count:
-        meta.page_count = image_count
-    if cover_bytes:
-        try:
-            img = Image.open(io.BytesIO(cover_bytes))
-            img.load()
-            meta.cover = img.convert("RGB")
-        except Exception as exc:  # noqa: BLE001 - any decode failure just means no cover
-            raise FormatError(f"cover image could not be decoded: {exc}") from exc
-    return meta
+# ---- helpers ---------------------------------------------------------------
 
 
-def _comicinfo_name(names: list[str]) -> str | None:
+def page_names(names: Iterable[str]) -> list[str]:
+    """Image files in reading order (natural sort: page2 before page10)."""
+    return sorted((n for n in names if is_image_name(n)), key=natural_key)
+
+
+def _comicinfo_name(names: Iterable[str]) -> str | None:
     for name in names:
         if name.rsplit("/", 1)[-1].lower() == "comicinfo.xml":
             return name
     return None
 
 
-def read_cbz(path: Path) -> ItemMeta:
-    try:
-        zf = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise FormatError(f"cannot open zip: {exc}") from exc
-    with zf:
-        infos = {i.filename: i for i in zf.infolist() if not i.is_dir()}
-        names = list(infos)
-        meta, cover_index = ItemMeta(), None
-        ci = _comicinfo_name(names)
-        if ci and infos[ci].file_size < 1024 * 1024:
-            meta, cover_index = parse_comicinfo(zf.read(ci))
-        cover_name = _pick_cover(names, cover_index)
-        cover_bytes = None
-        if cover_name:
-            if infos[cover_name].file_size > MAX_COVER_BYTES:
-                raise FormatError("cover image is unreasonably large")
-            try:
-                cover_bytes = zf.read(cover_name)
-            except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
-                raise FormatError(f"cannot read cover: {exc}") from exc
-        image_count = sum(1 for n in names if is_image_name(n))
-        return _finish(meta, image_count, cover_bytes)
+def _cover_candidates(pages: list[str], cover_index: int | None) -> list[str]:
+    if not pages:
+        return []
+    first = cover_index if cover_index is not None and 0 <= cover_index < len(pages) else 0
+    ordered = [pages[first]] + [p for i, p in enumerate(pages) if i != first]
+    return ordered[:COVER_CANDIDATES]
 
 
-def _read_with_libarchive(path: Path) -> ItemMeta:
-    import libarchive  # imported here so the app starts even if libarchive is missing
+def _decode(data: bytes) -> Image.Image:
+    img = Image.open(io.BytesIO(data))
+    img.load()
+    return img.convert("RGB")
 
-    # Pass 1: list names. Archives are read as a stream, so we need the full
-    # list before we know which image sorts first.
-    with libarchive.file_reader(str(path)) as archive:
-        names = [e.pathname for e in archive if e.isfile]
 
-    ci = _comicinfo_name(names)
-    meta, cover_index = ItemMeta(), None
+# ---- sources: one interface over zip, libarchive and unar ---------------------
 
-    comicinfo_bytes = None
-    if ci:
+
+class ArchiveSource:
+    """List an archive's files and read some of them."""
+
+    kind = "base"
+
+    def names(self) -> list[str]:
+        raise NotImplementedError
+
+    def sizes(self) -> dict[str, int]:
+        return {}
+
+    def read_many(self, wanted: list[str], limit: int) -> dict[str, bytes | Exception]:
+        """Read several files. Each value is the bytes or the error for that file."""
+        raise NotImplementedError
+
+    def read(self, name: str, limit: int) -> bytes:
+        result = self.read_many([name], limit).get(name)
+        if isinstance(result, Exception):
+            raise FormatError(str(result)) from result
+        if not result:
+            raise FormatError(f"{name} could not be read")
+        return result
+
+
+class ZipSource(ArchiveSource):
+    kind = "zip"
+
+    def __init__(self, path: Path):
+        self.path = path
+        try:
+            with zipfile.ZipFile(path) as zf:
+                self._infos = {i.filename: i.file_size for i in zf.infolist() if not i.is_dir()}
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise FormatError(f"cannot open zip: {exc}") from exc
+
+    def names(self) -> list[str]:
+        return list(self._infos)
+
+    def sizes(self) -> dict[str, int]:
+        return dict(self._infos)
+
+    def read_many(self, wanted: list[str], limit: int) -> dict[str, bytes | Exception]:
+        out: dict[str, bytes | Exception] = {}
+        with zipfile.ZipFile(self.path) as zf:
+            for name in wanted:
+                if self._infos.get(name, 0) > limit:
+                    out[name] = FormatError("file inside the archive is unreasonably large")
+                    continue
+                try:
+                    out[name] = zf.read(name)
+                except (zipfile.BadZipFile, RuntimeError, OSError, KeyError) as exc:
+                    out[name] = exc
+        return out
+
+
+class LibarchiveSource(ArchiveSource):
+    kind = "libarchive"
+
+    def __init__(self, path: Path):
+        import libarchive  # imported here so the app starts even if libarchive is missing
+
+        self.path = path
+        self._libarchive = libarchive
         with libarchive.file_reader(str(path)) as archive:
-            for entry in archive:
-                if entry.pathname == ci:
-                    comicinfo_bytes = b"".join(entry.get_blocks())
-                    break
-    if comicinfo_bytes:
-        meta, cover_index = parse_comicinfo(comicinfo_bytes)
+            self._sizes = {e.pathname: (e.size or 0) for e in archive if e.isfile}
 
-    cover_name = _pick_cover(names, cover_index)
-    cover_bytes = None
-    if cover_name:
-        with libarchive.file_reader(str(path)) as archive:
-            for entry in archive:
-                if entry.pathname == cover_name:
-                    if entry.size and entry.size > MAX_COVER_BYTES:
-                        raise FormatError("cover image is unreasonably large")
-                    cover_bytes = b"".join(entry.get_blocks())
-                    break
-    image_count = sum(1 for n in names if is_image_name(n))
-    return _finish(meta, image_count, cover_bytes)
+    def names(self) -> list[str]:
+        return list(self._sizes)
 
+    def sizes(self) -> dict[str, int]:
+        return dict(self._sizes)
 
-LSAR_TIMEOUT = 120  # seconds to list an archive
-UNAR_TIMEOUT = 120  # seconds to pull one file out
-TEST_TIMEOUT = 600  # seconds to integrity-check a whole archive
+    def read_many(self, wanted: list[str], limit: int) -> dict[str, bytes | Exception]:
+        # Archives are read as a stream, so collect everything wanted in one pass.
+        remaining = set(wanted)
+        out: dict[str, bytes | Exception] = {}
+        try:
+            with self._libarchive.file_reader(str(self.path)) as archive:
+                for entry in archive:
+                    if entry.pathname not in remaining:
+                        continue
+                    if entry.size and entry.size > limit:
+                        out[entry.pathname] = FormatError(
+                            "file inside the archive is unreasonably large"
+                        )
+                    else:
+                        out[entry.pathname] = b"".join(entry.get_blocks())
+                    remaining.discard(entry.pathname)
+                    if not remaining:
+                        break
+        except Exception as exc:  # noqa: BLE001 - a broken stream fails everything left
+            for name in remaining:
+                out[name] = exc
+        return out
 
 
 def _run(args: list[str], timeout: int) -> subprocess.CompletedProcess:
@@ -162,8 +206,110 @@ def _unar_extract(path: Path, index: int, limit: int) -> bytes:
         msg = proc.stderr.decode("utf-8", "replace").strip() or f"exit code {proc.returncode}"
         raise FormatError(f"unar could not extract entry {index}: {msg}")
     if len(proc.stdout) > limit:
-        raise FormatError("cover image is unreasonably large")
+        raise FormatError("file inside the archive is unreasonably large")
     return proc.stdout
+
+
+class UnarSource(ArchiveSource):
+    kind = "unar"
+
+    def __init__(self, path: Path):
+        self.path = path
+        entries = _unar_list(path)
+        if not entries:
+            raise FormatError("lsar found no files inside")
+        self._entries = {e["XADFileName"]: e for e in entries}
+
+    def names(self) -> list[str]:
+        return list(self._entries)
+
+    def sizes(self) -> dict[str, int]:
+        return {n: int(e.get("XADFileSize", 0) or 0) for n, e in self._entries.items()}
+
+    def read_many(self, wanted: list[str], limit: int) -> dict[str, bytes | Exception]:
+        out: dict[str, bytes | Exception] = {}
+        for name in wanted:
+            entry = self._entries.get(name)
+            if entry is None:
+                out[name] = FormatError(f"{name} is not in the archive")
+                continue
+            if int(entry.get("XADFileSize", 0) or 0) > limit:
+                out[name] = FormatError("file inside the archive is unreasonably large")
+                continue
+            try:
+                out[name] = _unar_extract(self.path, entry["XADIndex"], limit)
+            except FormatError as exc:
+                out[name] = exc
+        return out
+
+
+def open_source(path: Path, fmt: str) -> ArchiveSource:
+    """Open an archive for reading pages: zip directly, others libarchive then unar."""
+    if fmt == "cbz":
+        return ZipSource(path)
+    try:
+        return LibarchiveSource(path)
+    except Exception:  # noqa: BLE001 - fall back to unar for anything libarchive can't list
+        return UnarSource(path)
+
+
+# ---- scanning: metadata + cover --------------------------------------------
+
+
+def _read_from_source(source: ArchiveSource) -> ItemMeta:
+    names = source.names()
+    pages = page_names(names)
+    meta, cover_index = ItemMeta(), None
+
+    ci = _comicinfo_name(names)
+    if ci and source.sizes().get(ci, 0) < COMICINFO_LIMIT:
+        data = source.read_many([ci], COMICINFO_LIMIT).get(ci)
+        if isinstance(data, bytes) and data:
+            meta, cover_index = parse_comicinfo(data)
+
+    if not pages:
+        raise FormatError("archive contains no images")
+    if not meta.page_count:
+        meta.page_count = len(pages)
+
+    candidates = _cover_candidates(pages, cover_index)
+    fetched = source.read_many(candidates, MAX_COVER_BYTES)
+    first_problem: str | None = None
+    for position, name in enumerate(candidates):
+        data = fetched.get(name)
+        try:
+            if isinstance(data, Exception):
+                raise data
+            if not data:
+                raise FormatError("page is empty")
+            meta.cover = _decode(data)
+        except Exception as exc:  # noqa: BLE001 - try the next page
+            if first_problem is None:
+                first_problem = str(exc)
+            continue
+        if position > 0:
+            page_no = pages.index(name) + 1
+            meta.warning = (
+                f"The cover page ({candidates[0].rsplit('/', 1)[-1]}) is damaged "
+                f"({first_problem}); page {page_no} is used as the cover instead."
+            )
+        return meta
+    if first_problem and "unreasonably large" in first_problem:
+        raise FormatError("cover image is unreasonably large")
+    raise FormatError(f"cover image could not be decoded: {first_problem}")
+
+
+def read_cbz(path: Path) -> ItemMeta:
+    return _read_from_source(ZipSource(path))
+
+
+def _read_with_libarchive(path: Path) -> ItemMeta:
+    return _read_from_source(LibarchiveSource(path))
+
+
+def read_with_unar(path: Path) -> ItemMeta:
+    """Read any archive The Unarchiver understands, using lsar + unar."""
+    return _read_from_source(UnarSource(path))
 
 
 _TEST_SUMMARY = re.compile(rb"(\d+) passed, (\d+) failed")
@@ -187,31 +333,9 @@ def integrity_warning(path: Path) -> str | None:
     return None
 
 
-def read_with_unar(path: Path) -> ItemMeta:
-    """Read any archive The Unarchiver understands, using lsar + unar."""
-    entries = _unar_list(path)
-    if not entries:
-        raise FormatError("lsar found no files inside")
-    by_name = {e["XADFileName"]: e for e in entries}
-    names = list(by_name)
-    meta, cover_index = ItemMeta(), None
-    ci = _comicinfo_name(names)
-    if ci and int(by_name[ci].get("XADFileSize", 0) or 0) < 1024 * 1024:
-        try:
-            meta, cover_index = parse_comicinfo(
-                _unar_extract(path, by_name[ci]["XADIndex"], 1024 * 1024)
-            )
-        except FormatError:
-            meta, cover_index = ItemMeta(), None
-    cover_name = _pick_cover(names, cover_index)
-    cover_bytes = None
-    if cover_name:
-        entry = by_name[cover_name]
-        if int(entry.get("XADFileSize", 0) or 0) > MAX_COVER_BYTES:
-            raise FormatError("cover image is unreasonably large")
-        cover_bytes = _unar_extract(path, entry["XADIndex"], MAX_COVER_BYTES)
-    image_count = sum(1 for n in names if is_image_name(n))
-    return _finish(meta, image_count, cover_bytes)
+def _join(*parts: str | None) -> str | None:
+    text = " ".join(p for p in parts if p)
+    return text or None
 
 
 def read_libarchive(path: Path) -> ItemMeta:
@@ -219,9 +343,9 @@ def read_libarchive(path: Path) -> ItemMeta:
     try:
         return _read_with_libarchive(path)
     except FormatError as first_error:
-        # libarchive opened it but found a problem we can't get past by retrying
-        # (no images, oversized cover). Try unar only if libarchive saw nothing.
-        if "no images" not in str(first_error):
+        # Too-large covers won't get better with another reader; everything
+        # else (no images seen, undecodable cover) is worth a second opinion.
+        if "unreasonably large" in str(first_error):
             raise
         libarchive_problem: Exception = first_error
     except Exception as exc:  # noqa: BLE001 - libarchive raises its own types
@@ -235,5 +359,5 @@ def read_libarchive(path: Path) -> ItemMeta:
         raise FormatError(
             f"cannot read archive (libarchive: {libarchive_problem}; unar: {second_error})"
         ) from second_error
-    meta.warning = integrity_warning(path)
+    meta.warning = _join(integrity_warning(path), meta.warning)
     return meta

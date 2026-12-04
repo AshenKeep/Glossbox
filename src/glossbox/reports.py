@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from glossbox import __version__
-from glossbox.explain import explain
+from glossbox.explain import WARNING_KINDS, explain, warning_kinds
+from glossbox.timefmt import local, parse_utc, stamp
 
 if TYPE_CHECKING:
     from glossbox.config import Settings
@@ -47,7 +48,7 @@ def render_report(result: ScanResult, library_path: Path) -> str:
         f"Library   : {result.library}",
         f"Scan type : {MODE_LABELS.get(result.mode, result.mode)}",
         f"Folder    : {library_path}",
-        f"Started   : {result.started_at} (UTC)",
+        f"Started   : {local(result.started_at, seconds=True)}",
         f"Duration  : {format_duration(result.duration_seconds)}",
         f"Status    : {result.status.upper()}",
     ]
@@ -66,6 +67,12 @@ def render_report(result: ScanResult, library_path: Path) -> str:
     ]
 
     if result.warnings:
+        counts = {k: 0 for k in WARNING_KINDS}
+        for _rel, warning in result.warnings:
+            for kind in warning_kinds(warning):
+                counts[kind] += 1
+        lines += ["", "Warnings by type", "-" * 60]
+        lines += [f"  {n:>6,}  {WARNING_KINDS[k]}" for k, n in counts.items() if n]
         lines += [
             "",
             f"Read, but worth a look ({len(result.warnings):,})",
@@ -99,11 +106,8 @@ def render_report(result: ScanResult, library_path: Path) -> str:
 
 def write_report(settings: Settings, result: ScanResult, library_path: Path) -> Path | None:
     folder = settings.scan_reports_dir
-    stamp = result.started_at.replace("-", "").replace(":", "").replace("T", "_").rstrip("Z")
-    # 20261204_050406 -> 2026-12-04_050406
-    if len(stamp) >= 15:
-        stamp = f"{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]}_{stamp[9:15]}"
-    path = folder / f"{stamp}_{_safe(result.library)}.log"
+    started = parse_utc(result.started_at)
+    path = folder / f"{stamp(started)}_{_safe(result.library)}.log"
     try:
         folder.mkdir(parents=True, exist_ok=True)
         path.write_text(render_report(result, library_path), encoding="utf-8")

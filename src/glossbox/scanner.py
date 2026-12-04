@@ -29,6 +29,7 @@ from glossbox.reports import prune_reports, write_report
 log = logging.getLogger(__name__)
 
 SCAN_MODES = ("normal", "full", "retry-failed")
+PROGRESS_LOG_SECONDS = 120  # write a progress line to the log this often
 MODE_LABELS = {"normal": "Scan", "full": "Full rescan", "retry-failed": "Retry failed files"}
 
 # Folders that NAS systems and OSes create, never library content.
@@ -135,10 +136,46 @@ class Scanner:
         self._lock = threading.Lock()
         self.current: str | None = None
         self.current_mode: str | None = None
+        self._progress: dict | None = None
 
     @property
     def running(self) -> bool:
         return self._lock.locked()
+
+    def progress(self) -> dict | None:
+        """Where the running scan is up to, or None when idle."""
+        p = self._progress
+        if not p or not self.running:
+            return None
+        elapsed = time.monotonic() - p["started"]
+        done, total = p["done"], p["total"]
+        eta = None
+        if done >= 20 and total > done and elapsed > 5:
+            eta = elapsed / done * (total - done)
+        return {
+            "library": p["library"],
+            "mode": p["mode"],
+            "done": done,
+            "total": total,
+            "percent": round(done / total * 100, 1) if total else 0.0,
+            "elapsed_seconds": round(elapsed),
+            "eta_seconds": round(eta) if eta is not None else None,
+            "counting": p.get("counting", False),
+        }
+
+    def _log_progress(self) -> None:
+        p = self.progress()
+        if not p:
+            return
+        left = f", about {format_duration(p['eta_seconds'])} left" if p["eta_seconds"] else ""
+        log.info(
+            "%s: %s / %s files (%s%%)%s",
+            p["library"],
+            f"{p['done']:,}",
+            f"{p['total']:,}",
+            p["percent"],
+            left,
+        )
 
     def scan_all(
         self,
@@ -176,6 +213,7 @@ class Scanner:
             finally:
                 self.current = None
                 self.current_mode = None
+                self._progress = None
                 conn.close()
         finally:
             self._lock.release()
@@ -222,7 +260,24 @@ class Scanner:
         seen: set[str] = set()
         batch = 0
 
-        for full, rel in iter_library_files(root):
+        # List everything first so progress can show "x of y".
+        self._progress = {
+            "library": lib["name"],
+            "mode": mode,
+            "done": 0,
+            "total": 0,
+            "started": time.monotonic(),
+            "counting": True,
+        }
+        files = list(iter_library_files(root))
+        self._progress.update(total=len(files), counting=False, started=time.monotonic())
+        next_log = time.monotonic() + PROGRESS_LOG_SECONDS
+
+        for done, (full, rel) in enumerate(files, start=1):
+            self._progress["done"] = done
+            if time.monotonic() >= next_log:
+                self._log_progress()
+                next_log = time.monotonic() + PROGRESS_LOG_SECONDS
             seen.add(rel)
             try:
                 stat = full.stat()

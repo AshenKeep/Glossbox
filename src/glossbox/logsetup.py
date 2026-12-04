@@ -1,7 +1,7 @@
 """Logging: readable lines on the console and in a daily log file.
 
 Files (under GLOSSBOX_LOG_DIR, default /logs):
-  glossbox.log              today's log
+  glossbox.log              today's log (times in local time, from TZ)
   glossbox.log.2026-12-03   earlier days (kept for GLOSSBOX_LOG_RETENTION_DAYS)
   scans/                    one report per scan that found changes or errors
 
@@ -103,7 +103,7 @@ def setup_logging(level: str, log_dir: Path | None, retention_days: int = 14) ->
                 when="midnight",
                 backupCount=retention_days,
                 encoding="utf-8",
-                utc=True,
+                utc=False,  # rotate at local midnight (TZ)
             )
             file_handler.setFormatter(formatter)
             for f in filters:

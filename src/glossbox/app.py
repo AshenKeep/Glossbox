@@ -15,17 +15,30 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from glossbox import __version__, backup, backuppages, db, logpages, statuspage
+from glossbox import __version__, backup, backuppages, db, layout, logpages, reader, statuspage, ui
 from glossbox.backup import BackupRunner
 from glossbox.config import Settings
+from glossbox.pages import PageError, PageService
 from glossbox.scanner import SCAN_MODES, Scanner
 
 log = logging.getLogger(__name__)
+
+
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".cbz": "application/vnd.comicbook+zip",
+    ".cbr": "application/vnd.comicbook-rar",
+    ".cb7": "application/x-cb7",
+    ".cbt": "application/x-cbt",
+    ".epub": "application/epub+zip",
+}
 
 
 class RestoreRequest(BaseModel):
@@ -95,6 +108,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     scanner = Scanner(settings)
     backups = BackupRunner(settings)
+    page_service = PageService(settings.page_cache_dir, settings.page_cache_mb)
     scheduler = Scheduler(settings, scanner, backups)
     restore_lock = threading.Lock()
 
@@ -109,6 +123,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     app.state.settings = settings
     app.state.scanner = scanner
     app.state.backups = backups
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
     def query(sql: str, params: tuple = ()) -> list[dict]:
         c = db.connect(settings.db_path)
@@ -123,6 +138,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             SELECT l.id, l.name, l.kind, l.path,
                    COUNT(i.id) AS items,
                    SUM(CASE WHEN i.error IS NOT NULL THEN 1 ELSE 0 END) AS errors,
+                   SUM(CASE WHEN i.warning IS NOT NULL THEN 1 ELSE 0 END) AS warnings,
                    SUM(CASE WHEN i.cover_file IS NOT NULL THEN 1 ELSE 0 END) AS with_cover
             FROM libraries l LEFT JOIN items i ON i.library_id = l.id
             GROUP BY l.id ORDER BY l.name
@@ -145,25 +161,142 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
         if not backup.backup_dir_ok(settings):
             return (
-                "<p><span class='st st-failed'>Backups cannot be written</span> "
-                "Check the backups mount. <a href='/backups'>Details</a></p>"
+                "<span class='badge bad'>Backups cannot be written</span> "
+                "Check the backups mount. <a href='/backups'>Details</a>"
             )
         if backups.last_error:
             return (
-                "<p><span class='st st-failed'>Last backup failed</span> "
-                f"{escape(backups.last_error)} <a href='/backups'>Details</a></p>"
+                "<span class='badge bad'>Last backup failed</span> "
+                f"{escape(backups.last_error)} <a href='/backups'>Details</a>"
             )
         latest = backup.latest_backup(settings)
         if latest is None:
-            return "<p class=muted>No backups yet. <a href='/backups'>Backups</a></p>"
+            return "No backups yet. <a href='/backups'>Backups</a>"
         hours = (datetime.now(UTC) - latest.created).total_seconds() / 3600
         age = f"{hours * 60:.0f} minutes" if hours < 1 else f"{hours:.0f} hours"
         stale = settings.backup_interval_hours and hours > settings.backup_interval_hours * 2
-        badge = "<span class='st st-warning'>overdue</span> " if stale else ""
-        return f"<p class=muted>{badge}Last backup {age} ago. <a href='/backups'>Backups</a></p>"
+        badge = "<span class='badge warn'>overdue</span> " if stale else ""
+        return f"{badge}Last backup {age} ago. <a href='/backups'>Backups</a>"
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def index() -> HTMLResponse:
+    def nav_libraries() -> list[dict]:
+        return query(
+            """
+            SELECT l.id, l.name, l.kind, COUNT(i.id) AS items
+            FROM libraries l LEFT JOIN items i ON i.library_id = l.id
+            GROUP BY l.id ORDER BY l.name
+            """
+        )
+
+    def wrap(title: str, body: str, **kw) -> HTMLResponse:
+        return HTMLResponse(layout.page(title, body, libraries=nav_libraries(), **kw))
+
+    def get_library(library_id: int) -> dict:
+        rows = query("SELECT * FROM libraries WHERE id = ?", (library_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="no such library")
+        return rows[0]
+
+    def get_item(item_id: int) -> dict:
+        rows = query("SELECT * FROM items WHERE id = ?", (item_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="no such item")
+        return rows[0]
+
+    def item_path(item: dict) -> Path:
+        lib = get_library(item["library_id"])
+        root = Path(lib["path"]).resolve()
+        path = (root / item["rel_path"]).resolve()
+        if root not in path.parents or not path.is_file():
+            raise HTTPException(status_code=404, detail="file not found on disk")
+        return path
+
+    @app.get("/", include_in_schema=False)
+    def index() -> RedirectResponse:
+        libs = nav_libraries()
+        target = f"/library/{int(libs[0]['id'])}" if libs else "/admin"
+        return RedirectResponse(target, status_code=302)
+
+    @app.get("/library/{library_id}", response_class=HTMLResponse, include_in_schema=False)
+    def library_view(
+        library_id: int, q: str = "", sort: str = "name", page: int = Query(1, ge=1)
+    ) -> HTMLResponse:
+        lib = get_library(library_id)
+        c = db.connect(settings.db_path)
+        try:
+            body = ui.library_page(c, lib, q=q, sort=sort, page=page)
+        finally:
+            c.close()
+        return wrap(lib["name"], body, current_library=lib, search=q)
+
+    @app.get("/library/{library_id}/series", response_class=HTMLResponse, include_in_schema=False)
+    def series_view(library_id: int, name: str) -> HTMLResponse:
+        lib = get_library(library_id)
+        c = db.connect(settings.db_path)
+        try:
+            body = ui.series_page(c, lib, name)
+        finally:
+            c.close()
+        if body is None:
+            raise HTTPException(status_code=404, detail="no such series")
+        return wrap(name, body, current_library=lib)
+
+    @app.get("/item/{item_id}", response_class=HTMLResponse, include_in_schema=False)
+    def item_view(item_id: int) -> HTMLResponse:
+        item = get_item(item_id)
+        lib = get_library(item["library_id"])
+        title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
+        return wrap(title, ui.item_page(item, lib), current_library=lib)
+
+    @app.get("/item/{item_id}/download", include_in_schema=False)
+    def item_download(item_id: int) -> FileResponse:
+        item = get_item(item_id)
+        path = item_path(item)
+        return FileResponse(
+            path,
+            filename=path.name,
+            media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"),
+        )
+
+    @app.get("/read/{item_id}", response_class=HTMLResponse, include_in_schema=False)
+    def read_view(item_id: int) -> HTMLResponse:
+        item = get_item(item_id)
+        if item.get("error"):
+            raise HTTPException(status_code=409, detail="this file can't be read")
+        path = item_path(item)
+        try:
+            count = page_service.page_count(item, path)
+        except PageError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        if count < 1:
+            raise HTTPException(status_code=409, detail="no pages found")
+        return HTMLResponse(reader.render(item, count, f"/item/{int(item['id'])}"))
+
+    @app.get("/api/v1/items/{item_id}/pages")
+    def item_pages(item_id: int) -> dict:
+        item = get_item(item_id)
+        try:
+            count = page_service.page_count(item, item_path(item))
+        except PageError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        return {"id": item_id, "format": item["format"], "count": count}
+
+    @app.get("/api/v1/items/{item_id}/pages/{page_no}")
+    def item_page_image(item_id: int, page_no: int, w: int | None = None) -> Response:
+        """Page `page_no` (1-based) as a JPEG, scaled to about `w` pixels wide."""
+        item = get_item(item_id)
+        path = item_path(item)
+        try:
+            data = page_service.get(item, path, page_no - 1, w)
+        except PageError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return Response(
+            data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    @app.get("/admin", response_class=HTMLResponse, include_in_schema=False)
+    def admin_status() -> HTMLResponse:
         libraries, last_runs = library_stats()
         recent = query(
             """
@@ -175,7 +308,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         )
         errors = query(
             """
-            SELECT l.name AS library, i.rel_path, i.error, i.size
+            SELECT i.id, l.name AS library, i.rel_path, i.error, i.size
             FROM items i JOIN libraries l ON l.id = i.library_id
             WHERE i.error IS NOT NULL ORDER BY l.name, i.rel_path LIMIT 200
             """
@@ -189,15 +322,17 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             recent=recent,
             errors=errors,
             backup_note=backup_note(),
+            progress=scanner.progress(),
         )
-        return HTMLResponse(page)
+        return wrap("Status", page, active="/admin")
 
     def file_logging_ok() -> bool:
         return settings.log_dir.is_dir() and os.access(settings.log_dir, os.W_OK)
 
     @app.get("/logs", response_class=HTMLResponse, include_in_schema=False)
     def logs_index() -> HTMLResponse:
-        return HTMLResponse(logpages.render_index(settings.log_dir, __version__, file_logging_ok()))
+        body = logpages.render_index(settings.log_dir, __version__, file_logging_ok())
+        return wrap("Logs", body, active="/logs")
 
     @app.get("/logs/view", response_class=HTMLResponse, include_in_schema=False)
     def logs_view(file: str, lines: int = 2000, problems: bool = False) -> HTMLResponse:
@@ -206,7 +341,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             page = logpages.render_view(settings.log_dir, file, __version__, lines, problems)
         except logpages.LogNotFound:
             raise HTTPException(status_code=404, detail="log file not found") from None
-        return HTMLResponse(page)
+        return wrap(file, page, active="/logs")
 
     @app.get("/logs/download", include_in_schema=False)
     def logs_download(file: str) -> Response:
@@ -236,21 +371,21 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     @app.get("/backups", response_class=HTMLResponse, include_in_schema=False)
     def backups_index() -> HTMLResponse:
-        return HTMLResponse(
-            backuppages.render_index(
-                settings,
-                __version__,
-                backup.list_backups(settings),
-                backup.backup_dir_ok(settings),
-                backups.running or restore_lock.locked(),
-                backups.last_error,
-            )
+        body = backuppages.render_index(
+            settings,
+            __version__,
+            backup.list_backups(settings),
+            backup.backup_dir_ok(settings),
+            backups.running or restore_lock.locked(),
+            backups.last_error,
         )
+        return wrap("Backups", body, active="/backups")
 
     @app.get("/backups/restore", response_class=HTMLResponse, include_in_schema=False)
     def backups_restore_page(file: str) -> HTMLResponse:
         try:
-            return HTMLResponse(backuppages.render_restore(settings, __version__, file))
+            body = backuppages.render_restore(settings, __version__, file)
+            return wrap("Restore", body, active="/backups")
         except backup.BackupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None
 
@@ -342,6 +477,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             "scan_running": scanner.running,
             "scanning_library": scanner.current,
             "scan_mode": scanner.current_mode,
+            "progress": scanner.progress(),
             "libraries": libraries,
             "last_scans": last_runs,
         }

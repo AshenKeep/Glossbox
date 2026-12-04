@@ -13,7 +13,7 @@ from html import escape
 
 from glossbox.backup import BackupError, BackupInfo, resolve_backup
 from glossbox.config import Settings
-from glossbox.statuspage import CSS, nav
+from glossbox.timefmt import local
 
 
 def _size(n: int) -> str:
@@ -26,26 +26,13 @@ def _size(n: int) -> str:
 
 
 def _page(title: str, version: str, body: str, script: str = "") -> str:
-    return f"""<!doctype html>
-<html lang=en>
-<head>
-<meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1">
-<title>{escape(title)} - Glossbox</title>
-<style>{CSS}</style>
-</head>
-<body>
-<header>
-  <h1>Glossbox<small>v{escape(version)}</small></h1>
-  <span class=grow></span>
-  {nav("/backups")}
-</header>
-<main>
+    """Page body; app.py wraps it in the shared layout."""
+    return f"""
+  <div class=page-header>
+    <div><div class=pretitle>Admin</div><h1 class=page-title>{escape(title)}</h1></div>
+  </div>
 {body}
-</main>
-<script>{script}</script>
-</body>
-</html>"""
+<script>{script}</script>"""
 
 
 def render_index(
@@ -64,18 +51,18 @@ def render_index(
     warn = ""
     if not folder_ok:
         warn = (
-            "<p><span class='st st-failed'>Backups cannot be written</span> The backup "
+            "<p><span class='badge bad'>Backups cannot be written</span> The backup "
             f"folder <code>{escape(str(settings.backup_dir))}</code> is missing or not "
             "writable. Check the backups mount in docker-compose.yml and that the folder "
             "is writable by uid 1000.</p>"
         )
     elif last_error:
-        warn = f"<p><span class='st st-failed'>Last backup failed</span> {escape(last_error)}</p>"
+        warn = f"<p><span class='badge bad'>Last backup failed</span> {escape(last_error)}</p>"
 
     rows = (
         "".join(
             f"<tr><td class=path>{escape(b.name)}</td>"
-            f"<td>{b.created.strftime('%Y-%m-%d %H:%M UTC')}</td>"
+            f"<td>{escape(local(b.created))}</td>"
             f"<td class=n>{_size(b.size)}</td>"
             f"<td><a href='/backups/download?file={escape(b.name, quote=True)}'>Download</a>"
             f" &nbsp; <a href='/backups/restore?file={escape(b.name, quote=True)}'>Restore…</a>"
@@ -87,12 +74,12 @@ def render_index(
 
     body = f"""
   {warn}
-  <div class=bar>
-    <button id=now {"disabled" if running or not folder_ok else ""}>
+  <div class=toolbar>
+    <button class="btn primary" id=now {"disabled" if running or not folder_ok else ""}>
       {"Backup running…" if running else "Back up now"}</button>
     <span class=muted id=msg></span>
   </div>
-  <table>
+  <div class=card><div class=table-wrap><table>
     <tr><th>Setting</th><th>Value</th></tr>
     <tr><td>Backup folder</td><td><code>{escape(str(settings.backup_dir))}</code></td></tr>
     <tr><td>Schedule</td><td>{schedule}</td></tr>
@@ -102,10 +89,11 @@ def render_index(
     }</td></tr>
   </table>
 
-  <h2>Backups ({len(backups)})</h2>
+  <div class=section-title>Backups ({len(backups)})</div>
+  <div class=card><div class=table-wrap>
   <table><tr><th>File</th><th>Made</th><th class=n>Size</th><th></th></tr>
     {rows}
-  </table>
+  </table></div></div>
 """
     script = """
 const b = document.getElementById('now');
@@ -134,21 +122,21 @@ def render_restore(settings: Settings, version: str, name: str) -> str:
     manifest = read_manifest(settings, name)
     counts = manifest.get("counts", {})
     body = f"""
-  <div class=bar><a class=btn href="/backups">&larr; All backups</a></div>
-  <h2>Restore {escape(name)}</h2>
-  <table>
+  <div class=toolbar><a class=btn href="/backups">&larr; All backups</a></div>
+  <div class=section-title>Restore {escape(name)}</div>
+  <div class=card><div class=table-wrap><table>
     <tr><th>In this backup</th><th></th></tr>
-    <tr><td>Made</td><td>{escape(str(manifest.get("created_utc", "?")))} (UTC)</td></tr>
+    <tr><td>Made</td><td>{escape(local(manifest.get("created_utc")))}</td></tr>
     <tr><td>Made by Glossbox</td><td>{escape(str(manifest.get("glossbox_version", "?")))}</td></tr>
     <tr><td>Libraries / items / users</td><td>{counts.get("libraries", "?")} /
       {counts.get("items", "?"):,} / {counts.get("users", "?")}</td></tr>
     <tr><td>Cover thumbnails</td><td>{
         "included" if manifest.get("includes_covers") else "not included"
     }</td></tr>
-  </table>
+  </table></div></div>
 
-  <h2>What happens</h2>
-  <ol>
+  <div class=section-title>What happens</div>
+  <div class=card><div class=card-body><ol style="margin:0">
     <li>Scans and backups are paused, and a fresh backup of the <b>current</b> state is
       made first, so you can undo this restore.</li>
     <li>The current database is also kept next to it as
@@ -156,14 +144,12 @@ def render_restore(settings: Settings, version: str, name: str) -> str:
     <li>The database from this backup replaces it. Your library files are not touched.</li>
     <li>Run a scan afterwards so the index catches up with any files added or removed
       since this backup was made.</li>
-  </ol>
+  </ol></div></div>
 
   <p>Type <b>RESTORE</b> to confirm:</p>
-  <div class=bar>
-    <input id=confirm autocomplete=off
-      style="font:inherit;padding:.35rem;border-radius:6px;border:1px solid var(--line);
-      background:var(--card);color:var(--fg)">
-    <button id=go disabled>Restore this backup</button>
+  <div class=toolbar>
+    <input type=text id=confirm autocomplete=off>
+    <button class="btn primary" id=go disabled>Restore this backup</button>
     <span class=muted id=msg></span>
   </div>
 """

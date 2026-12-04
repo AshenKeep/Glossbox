@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 
-from glossbox.statuspage import CSS, nav
+from glossbox.timefmt import local
 
 _ALLOWED = re.compile(r"^(glossbox\.log(\.\d{4}-\d{2}-\d{2})?|scans/[A-Za-z0-9._-]+\.log)$")
 MAX_REPORTS_LISTED = 300
@@ -88,29 +88,16 @@ def _size(n: int) -> str:
 
 
 def _when(path: Path) -> str:
-    return datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return local(datetime.fromtimestamp(path.stat().st_mtime, UTC))
 
 
 def _page(title: str, version: str, body: str) -> str:
-    return f"""<!doctype html>
-<html lang=en>
-<head>
-<meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1">
-<title>{escape(title)} - Glossbox</title>
-<style>{CSS}</style>
-</head>
-<body>
-<header>
-  <h1>Glossbox<small>v{escape(version)}</small></h1>
-  <span class=grow></span>
-  {nav("/logs")}
-</header>
-<main>
-{body}
-</main>
-</body>
-</html>"""
+    """Page body; app.py wraps it in the shared layout."""
+    return f"""
+  <div class=page-header>
+    <div><div class=pretitle>Admin</div><h1 class=page-title>{escape(title)}</h1></div>
+  </div>
+{body}"""
 
 
 def _row(log_dir: Path, path: Path, label: str) -> str:
@@ -130,7 +117,7 @@ def render_index(log_dir: Path, version: str, file_logging: bool) -> str:
         ""
         if file_logging
         else (
-            "<p><span class='st st-failed'>Not writing log files</span> "
+            "<p><span class='badge bad'>Not writing log files</span> "
             f"The log folder <code>{escape(str(log_dir))}</code> is missing or not writable. "
             "Check the logs mount in docker-compose.yml and that the folder is writable by "
             "uid 1000.</p>"
@@ -154,23 +141,25 @@ def render_index(log_dir: Path, version: str, file_logging: bool) -> str:
     )
     body = f"""
   {warn}
-  <div class=bar>
+  <div class=toolbar>
     <a class=btn href="/logs/view?file=glossbox.log">Open today's log</a>
     <a class=btn href="/logs/download-all">Download all logs (zip)</a>
     <span class=muted>Folder: <code>{escape(str(log_dir))}</code></span>
   </div>
 
-  <h2>Application log</h2>
+  <div class=section-title>Application log</div>
+  <div class=card><div class=table-wrap>
   <table><tr><th>File</th><th>Last written</th><th class=n>Size</th><th></th></tr>
     {main_rows}
-  </table>
+  </table></div></div>
 
-  <h2>Scan reports</h2>
-  <p class=muted>One report per scan that changed something or hit errors. Each failed
-  file is listed with a plain-English reason and the technical detail.</p>
+  <div class=section-title>Scan reports</div>
+  <p class=muted>One report per scan that changed something or hit errors or warnings. Each
+  failed file is listed with a plain-English reason and the technical detail.</p>
+  <div class=card><div class=table-wrap>
   <table><tr><th>Scan</th><th>Written</th><th class=n>Size</th><th></th></tr>
     {report_rows}
-  </table>
+  </table></div></div>
   {more}
 """
     return _page("Logs", version, body)
@@ -210,11 +199,11 @@ def render_view(log_dir: Path, name: str, version: str, lines: int, problems_onl
         else ("<script>const p=document.getElementById('log');p.scrollTop=p.scrollHeight;</script>")
     )
     body = f"""
-  <div class=bar>
+  <div class=toolbar>
     <a class=btn href="/logs">&larr; All logs</a>
     <strong class=path>{escape(name)}</strong>
-    <span class=grow></span>
-    <form method=get action="/logs/view" class=bar style="margin:0">
+    <span class=sep></span>
+    <form method=get action="/logs/view" class=toolbar style="margin:0">
       <input type=hidden name=file value="{q}">
       <select name=lines onchange="this.form.submit()">{options}</select>
       <label><input type=checkbox name=problems value=1 {"checked" if problems_only else ""}

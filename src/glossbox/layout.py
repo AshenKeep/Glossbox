@@ -1,0 +1,127 @@
+"""Shared page layout: top bar with the library switcher, search and Admin menu.
+
+Like Audiobookshelf, the library you are browsing is chosen from a dropdown in
+the top bar; everything below it shows that library only. Admin pages (status,
+logs, backups) sit under the Admin menu.
+"""
+
+from __future__ import annotations
+
+from html import escape
+
+from glossbox import __version__
+
+ICONS = {
+    "search": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/>'
+    '<path d="m20 20-3.5-3.5"/></svg>',
+    "chevron": '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+    "library": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4v16H4z"/>'
+    '<path d="M10 4h4v16h-4z"/><path d="m16.5 4.5 3.8 1-3.6 14.4-3.8-1z"/></svg>',
+    "gear": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/>'
+    '<path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3'
+    'M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
+    "theme": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>',
+    "read": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M2 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H2z"/>'
+    '<path d="M22 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>',
+    "download": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/>'
+    '<path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
+}
+
+# Sets the theme before the page paints, so there is no flash of the wrong one.
+_THEME_BOOT = """<script>
+(function(){try{var t=localStorage.getItem('glossbox-theme');
+if(!t){t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}
+document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='dark';}})();
+</script>"""
+
+_THEME_TOGGLE = """<script>
+document.getElementById('theme').addEventListener('click',function(){
+var r=document.documentElement;r.dataset.theme=r.dataset.theme==='light'?'dark':'light';
+try{localStorage.setItem('glossbox-theme',r.dataset.theme);}catch(e){}});
+document.addEventListener('click',function(e){document.querySelectorAll('details.dropdown[open]')
+.forEach(function(d){if(!d.contains(e.target))d.removeAttribute('open');});});
+</script>"""
+
+
+def e(value: object) -> str:
+    return escape("" if value is None else str(value), quote=True)
+
+
+def _library_menu(libraries: list[dict], current: dict | None) -> str:
+    if not libraries:
+        return ""
+    label = e(current["name"]) if current else "Libraries"
+    items = "".join(
+        f"<a href='/library/{int(lib['id'])}' class='{'on' if current and lib['id'] == current['id'] else ''}'>"
+        f"<span>{e(lib['name'])}</span><span class=count>{int(lib.get('items') or 0):,}</span></a>"
+        for lib in libraries
+    )
+    return (
+        "<details class=dropdown id=libmenu>"
+        f"<summary>{ICONS['library']}<span>{label}</span>{ICONS['chevron']}</summary>"
+        f"<div class=menu>{items}</div></details>"
+    )
+
+
+def _admin_menu(active: str | None) -> str:
+    links = [("/admin", "Status"), ("/logs", "Logs"), ("/backups", "Backups")]
+    items = "".join(
+        f"<a href='{href}' class='{'on' if href == active else ''}'>{label}</a>"
+        for href, label in links
+    )
+    return (
+        "<details class='dropdown right'>"
+        f"<summary>{ICONS['gear']}<span class=hide-sm>Admin</span>{ICONS['chevron']}</summary>"
+        f"<div class=menu>{items}<div class=sep></div><a href='/docs'>API docs</a></div></details>"
+    )
+
+
+def page(
+    title: str,
+    body: str,
+    *,
+    libraries: list[dict],
+    current_library: dict | None = None,
+    active: str | None = None,
+    search: str | None = None,
+) -> str:
+    """A full HTML page with the top bar. `body` goes inside <main>."""
+    search_box = ""
+    if current_library is not None:
+        search_box = (
+            f"<form class=search method=get action='/library/{int(current_library['id'])}'>"
+            f"{ICONS['search']}<input type=search name=q placeholder='Search "
+            f"{e(current_library['name'])}…' value='{e(search or '')}' aria-label=Search></form>"
+        )
+    return f"""<!doctype html>
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>{e(title)} · Glossbox</title>
+{_THEME_BOOT}
+<link rel=stylesheet href="/static/app.css?v={e(__version__)}">
+</head>
+<body>
+<header class=topbar>
+  <a class=brand href="/"><span class=logo>G</span>Glossbox<small>v{e(__version__)}</small></a>
+  {_library_menu(libraries, current_library)}
+  {search_box}
+  <span class=grow></span>
+  <button class=icon-btn id=theme title="Light / dark theme" aria-label="Toggle theme">{ICONS["theme"]}</button>
+  {_admin_menu(active)}
+</header>
+<main class=page>
+{body}
+</main>
+{_THEME_TOGGLE}
+</body>
+</html>"""

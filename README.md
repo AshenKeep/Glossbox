@@ -10,10 +10,10 @@ the files, not just read them. That means writing metadata into the files
 themselves and organising them into a folder layout you choose. Eventually it
 will also handle downloads, to replace Pressarr.
 
-> **Status: Step 1 of the roadmap.** Glossbox currently scans your libraries
-> **read-only** and shows what it found on a status page and through a small
-> JSON API. There is **no login yet**, so run it only on a trusted test
-> network. OPDS, login and the full web pages come next.
+> **Status: early.** Glossbox scans your libraries **read-only**, lets you
+> browse and read them in the browser, and has an Admin area for scans, logs
+> and backups. There is **no login yet**, so run it only on a trusted test
+> network. Login and OPDS come next.
 
 ## What works now
 
@@ -32,7 +32,7 @@ will also handle downloads, to replace Pressarr.
   `Wired/2026/Summer - Wired 2026-06.pdf`. The naming format will be
   configurable from the admin page later.
 - Rescans are quick: unchanged files (same size and modified time) are skipped.
-- Three kinds of scan, from the status page buttons, the API or the CLI:
+- Three kinds of scan, from the buttons on Admin → Status, the API or the CLI:
 
   | Scan | What it reads |
   |---|---|
@@ -51,9 +51,35 @@ will also handle downloads, to replace Pressarr.
 - Covers are stored as small JPEG thumbnails under `config/covers`.
 - Scheduled, consistent backups of the database, with restore from the web
   page or the command line (see [Backups](#backups-and-restore)).
-- Status page at `/`: library counts, last scan results, recently added
-  covers, files that failed to read (with a plain-English reason), and a
-  **Scan now** button.
+- **Web interface** (light and dark, works on phones):
+  - A **library switcher** in the top bar, like Audiobookshelf. Each library
+    shows a cover grid grouped by series or title, with search, sorting
+    (name, recently added, year) and pages of 60.
+  - Series pages list issues in order; an issue page has the cover, details,
+    any warning or error, and **Read** and **Download** buttons.
+- **Web reader** for PDFs and comic archives:
+  - Modes: single page, two-page spread (cover alone, then pairs), vertical
+    scroll. Fit screen, fit width or fit height. Left-to-right or
+    right-to-left.
+  - Keys: arrows, Page Up/Down, Space, Home/End to turn pages; `1` `2` `3`
+    modes; `F` fit; `R` direction; Enter full screen; Esc back. On touch
+    screens, tap the left or right third to turn pages and the middle to show
+    or hide the controls.
+  - Pages are prepared on the server as JPEGs sized to your screen and cached
+    in `config/cache/pages` (`GLOSSBOX_PAGE_CACHE_MB`). A damaged page shows a
+    placeholder; the rest of the issue still reads.
+  - Mode, fit and direction are remembered in your browser. Reading position
+    is not saved yet.
+- **Admin** menu (top right):
+  - **Status** (`/admin`): library counts, a live scan progress bar (files
+    done, percent, time left), last scan results, recently added covers,
+    files that failed to read (with a plain-English reason), and the
+    **Scan now / Retry failed / Full rescan** buttons.
+  - **Logs** and **Backups** pages, and the API docs.
+- When an archive's cover page is damaged, the next pages are tried and the
+  item gets a warning instead of an error.
+- Times are shown in your time zone (`TZ`), on pages, in logs, scan reports
+  and backup file names.
 - Readable log files and per-scan reports, viewable and downloadable from
   the **Logs** page (see [Logs](#logs)).
 - **Never writes to your library.** The scanner opens files read-only, and the
@@ -81,7 +107,8 @@ you only pull it. There is no building on your server.
    `docker compose up -d`
 5. Watch the first scan in the logs:
    `docker compose logs -f glossbox`
-6. Open the status page:
+6. Open Glossbox (the first library opens; scan progress is under
+   **Admin → Status**):
    `http://<host>:8080/`
    Use `http://`, not `https://`. Glossbox serves plain HTTP; HTTPS comes from
    a reverse proxy in front of it when it is exposed.
@@ -146,8 +173,9 @@ explanation.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `TZ` | `Etc/UTC` | Time zone for times on pages, logs, reports and backup names, e.g. `Australia/Perth` |
 | `GLOSSBOX_LIBRARIES` | *(empty)* | Libraries as `Name=/path` or `Name=/path=kind`, separated by `;`. kind: `magazine` (default), `comic`, `book` |
-| `GLOSSBOX_CONFIG_DIR` | `/config` | Where the database and covers live |
+| `GLOSSBOX_CONFIG_DIR` | `/config` | Where the database, covers and page cache live |
 | `GLOSSBOX_HOST` | `0.0.0.0` | Address the web server listens on |
 | `GLOSSBOX_PORT` | `8080` | Port the web server listens on |
 | `GLOSSBOX_LOG_LEVEL` | `info` | `debug`, `info`, `warning`, `error` |
@@ -160,6 +188,7 @@ explanation.
 | `GLOSSBOX_BACKUP_INTERVAL_HOURS` | `24` | Make a backup when the newest is older than this; `0` = manual only |
 | `GLOSSBOX_BACKUP_KEEP` | `7` | Number of backups to keep (minimum 1) |
 | `GLOSSBOX_BACKUP_INCLUDE_COVERS` | `false` | Also back up cover thumbnails |
+| `GLOSSBOX_PAGE_CACHE_MB` | `1024` | Disk space for the reader's page cache in `config/cache/pages`; oldest removed first; `0` = off |
 
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
@@ -231,11 +260,17 @@ CIFS volume for this. Uncomment it, point `/backups` at it, and set the
 `NAS_BACKUP_*` values in `.env`. It needs a read-write share, so give it a NAS
 user that can write to that share only.
 
-## Web page and API (Step 1, read-only, no login)
+## Web pages and API (read-only, no login)
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/` | Status page (HTML) |
+| GET | `/` | Opens the first library (or `/admin` if there are none) |
+| GET | `/library/{id}?q=&sort=&page=` | Library cover grid. `sort`: `name`, `recent`, `year` |
+| GET | `/library/{id}/series?name=` | Issues in one series |
+| GET | `/item/{id}` | One issue: cover, details, Read and Download |
+| GET | `/item/{id}/download` | Download the original file |
+| GET | `/read/{id}` | Web reader |
+| GET | `/admin` | Status page: scans, progress, errors (HTML) |
 | GET | `/logs` | Log files and scan reports (HTML) |
 | GET | `/logs/view?file=` | Read a log file or scan report in the browser |
 | GET | `/logs/download?file=` | Download one log file |
@@ -247,9 +282,11 @@ user that can write to that share only.
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |
 | GET | `/healthz` | Health check (used by the Docker `HEALTHCHECK`) |
-| GET | `/api/v1/stats` | Item counts per library, and the last scan of each |
+| GET | `/api/v1/stats` | Item counts per library, the last scan of each, and progress of a running scan |
 | GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |
 | GET | `/api/v1/items/{id}/cover` | Cover thumbnail (JPEG) |
+| GET | `/api/v1/items/{id}/pages` | Number of pages |
+| GET | `/api/v1/items/{id}/pages/{n}?w=` | Page `n` (from 1) as a JPEG about `w` pixels wide. `422` if the page is damaged |
 | POST | `/api/v1/scan?library=&mode=` | Start a scan in the background. `mode`: `normal` (default), `retry-failed` or `full`. `409` if one is running |
 
 Interactive API docs: `http://<host>:8080/docs`
@@ -269,8 +306,9 @@ Inside the container (`docker compose exec glossbox glossbox <command>`):
 
 ## Roadmap
 
-1. **Repo skeleton and read-only scanner** ← *this release*
-2. Login (admin and user roles), per-user library access, and the web UI shell
+1. Repo skeleton and read-only scanner (done)
+2. **Web UI and reader** ← *this release*; next: login (admin and user roles),
+   per-user library access, saved reading position
 3. OPDS catalogue for Panels: browse by library, title and year, covers, downloads
 4. Metadata editing, written into the files (ComicInfo.xml, PDF XMP, EPUB OPF)
 5. Configurable naming and an organiser (rename and move files to the layout)

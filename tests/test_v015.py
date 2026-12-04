@@ -159,6 +159,7 @@ def test_warning_stored_and_reported(settings: Settings, library: Path):
     assert "really a zip archive" in row["warning"]
     report = next(settings.scan_reports_dir.glob("*.log")).read_text()
     assert "Read, but worth a look (1)" in report and "Misnamed 002.cbr" in report
+    assert "Warnings by type" in report and "1  Wrong file extension" in report
     assert "Scan type : Scan" in report
 
 
@@ -184,7 +185,7 @@ def test_api_scan_modes(settings: Settings):
             if not app.state.scanner.running:
                 break
             time.sleep(0.05)
-        page = client.get("/").text
+        page = client.get("/admin").text
         assert "Retry failed" in page and "Full rescan" in page
 
 
@@ -251,3 +252,34 @@ def test_archive_without_images_read_by_unar_says_no_images(tmp_path: Path, monk
         archive_mod.read_libarchive(p)
     assert str(exc.value) == "archive contains no images"
     assert "no supported image files" in explain(str(exc.value))
+
+
+def test_damaged_cover_falls_back_to_next_page(tmp_path: Path):
+    import zipfile
+
+    from tests.conftest import png_bytes
+
+    p = tmp_path / "damaged-cover.cbz"
+    good = png_bytes("green")
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("01.png", good[: len(good) // 3])  # truncated image
+        zf.writestr("02.jpg", b"")  # empty page
+        zf.writestr("03.png", good)
+        zf.writestr("04.png", png_bytes("blue"))
+    meta = read_file(p, 200)
+    assert meta.page_count == 4
+    r, g, b = meta.cover.getpixel((5, 5))
+    assert g > 100 and r < 60 and b < 60  # page 3, green
+    assert "cover page (01.png) is damaged" in meta.warning
+    assert "page 3 is used as the cover" in meta.warning
+
+
+def test_every_candidate_damaged_is_an_error(tmp_path: Path):
+    import zipfile
+
+    p = tmp_path / "all-bad.cbz"
+    with zipfile.ZipFile(p, "w") as zf:
+        for i in range(3):
+            zf.writestr(f"{i:02d}.jpg", b"not an image")
+    with pytest.raises(FormatError, match="cover image could not be decoded"):
+        read_file(p, 200)

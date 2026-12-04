@@ -78,3 +78,27 @@ def explain(error: str | None) -> str | None:
         if any(n in lowered for n in needles):
             return text
     return "The file could not be read. See the technical detail."
+
+
+# Warning kinds, in the order they are listed in summaries.
+WARNING_KINDS = {
+    "renamed": "Wrong file extension (reads fine; only the name is off)",
+    "damaged": "Partly damaged (some pages fail their checksum)",
+    "cover": "Cover page damaged (another page used as the cover)",
+    "other": "Other",
+}
+
+
+def warning_kinds(warning: str | None) -> list[str]:
+    """Which kinds a warning text belongs to (one warning can be several)."""
+    if not warning:
+        return []
+    lowered = warning.lower()
+    kinds = []
+    if "renaming it to" in lowered:
+        kinds.append("renamed")
+    if "failed their checksum" in lowered:
+        kinds.append("damaged")
+    if "is used as the cover instead" in lowered:
+        kinds.append("cover")
+    return kinds or ["other"]

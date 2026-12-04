@@ -5,7 +5,7 @@
 # The tag is pinned; Renovate bumps it.
 #
 # Everything Glossbox keeps lives in plain folders you can see and back up:
-#   ./config   database and cover thumbnails
+#   ./config   database, cover thumbnails and the reader's page cache
 #   ./logs     log files and scan reports
 #   ./backups  backup zips (or point this at the NAS, see the end of the file)
 # Create them before the first start so your user (uid 1000) owns them:
@@ -20,12 +20,13 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.1.5
+    image: ghcr.io/ashenkeep/glossbox:0.1.6
     container_name: glossbox
     restart: unless-stopped
     ports:
       - "${GLOSSBOX_HOST_PORT:-8080}:8080"
     environment:
+      TZ: ${TZ:-Etc/UTC}
       GLOSSBOX_LIBRARIES: "Magazines=/library/magazines=magazine;Comics=/library/comics=comic"
       GLOSSBOX_LOG_LEVEL: ${GLOSSBOX_LOG_LEVEL:-info}
       GLOSSBOX_SCAN_ON_START: ${GLOSSBOX_SCAN_ON_START:-true}
@@ -35,6 +36,7 @@ services:
       GLOSSBOX_BACKUP_INTERVAL_HOURS: ${GLOSSBOX_BACKUP_INTERVAL_HOURS:-24}
       GLOSSBOX_BACKUP_KEEP: ${GLOSSBOX_BACKUP_KEEP:-7}
       GLOSSBOX_BACKUP_INCLUDE_COVERS: ${GLOSSBOX_BACKUP_INCLUDE_COVERS:-false}
+      GLOSSBOX_PAGE_CACHE_MB: ${GLOSSBOX_PAGE_CACHE_MB:-1024}
     volumes:
       - ./config:/config
       - ./logs:/logs

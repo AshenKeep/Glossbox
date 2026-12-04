@@ -1,0 +1,56 @@
+"""The web reader page. All behaviour lives in static/reader.js."""
+
+from __future__ import annotations
+
+import json
+
+from glossbox import __version__
+from glossbox.layout import e
+
+
+def render(item: dict, page_count: int, back_url: str) -> str:
+    title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
+    config = {
+        "id": int(item["id"]),
+        "title": title,
+        "pages": page_count,
+        "back": back_url,
+        "kind": item.get("format"),
+    }
+    return f"""<!doctype html>
+<html lang=en data-theme=dark>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{e(title)} · Glossbox</title>
+<link rel=stylesheet href="/static/reader.css?v={e(__version__)}">
+</head>
+<body>
+<div id=reader>
+  <header id=bar>
+    <a id=back class=rbtn href="{e(back_url)}" title="Back (Esc)">&larr;</a>
+    <div id=title>{e(title)}</div>
+    <div id=counter>1 / {page_count}</div>
+    <span class=fill></span>
+    <div class=group role=group aria-label="Reading mode">
+      <button class=rbtn data-mode=single title="Single page (1)">Single</button>
+      <button class=rbtn data-mode=spread title="Two-page spread (2)">Spread</button>
+      <button class=rbtn data-mode=scroll title="Vertical scroll (3)">Scroll</button>
+    </div>
+    <select id=fit title="Fit (F)">
+      <option value=contain>Fit screen</option>
+      <option value=width>Fit width</option>
+      <option value=height>Fit height</option>
+    </select>
+    <button class=rbtn id=dir title="Reading direction (R)">LTR</button>
+    <button class=rbtn id=full title="Full screen (Enter)">&#x26F6;</button>
+  </header>
+  <div id=stage tabindex=0></div>
+  <footer id=foot>
+    <input id=slider type=range min=1 max="{page_count}" value=1 aria-label="Go to page">
+  </footer>
+</div>
+<script>window.GLOSSBOX_READER = {json.dumps(config)};</script>
+<script src="/static/reader.js?v={e(__version__)}"></script>
+</body>
+</html>"""

@@ -159,3 +159,18 @@ def test_logs_page_warns_when_folder_missing(tmp_path: Path, library: Path):
     )
     with TestClient(create_app(s, start_scheduler=False)) as client:
         assert "Not writing log files" in client.get("/logs").text
+
+
+def test_warning_summary_by_type():
+    from glossbox.explain import warning_kinds
+
+    assert warning_kinds("This is really a zip archive named .cbr; renaming it to .cbz") == [
+        "renamed"
+    ]
+    both = (
+        "3 of 37 files inside failed their checksum. "
+        "The cover page (a.jpg) is damaged (x); page 2 is used as the cover instead."
+    )
+    assert warning_kinds(both) == ["damaged", "cover"]
+    assert warning_kinds("something new") == ["other"]
+    assert warning_kinds(None) == []

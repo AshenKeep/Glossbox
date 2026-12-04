@@ -172,11 +172,14 @@ def main(argv: list[str] | None = None) -> int:
         settings.log_dir if args.command not in {"stats", "backups"} else None,
         settings.log_retention_days,
     )
+    from glossbox.timefmt import zone_name
+
     logging.getLogger("glossbox").info(
-        "Glossbox %s starting (%s)%s",
+        "Glossbox %s starting (%s)%s; times shown in %s",
         __version__,
         args.command,
         f", logging to {log_file}" if log_file else "",
+        zone_name(),
     )
 
     commands = {

@@ -122,7 +122,7 @@ def create_backup(settings: Settings) -> BackupInfo:
         )
 
     clock = time.monotonic()
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")  # local time (TZ)
     final = folder / f"{PREFIX}{stamp}{SUFFIX}"
     partial = folder / f".{final.name}.partial"
 
@@ -149,6 +149,7 @@ def create_backup(settings: Settings) -> BackupInfo:
             "glossbox_version": __version__,
             "schema_version": schema,
             "created_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "created_local": datetime.now().astimezone().isoformat(timespec="seconds"),
             "includes_covers": settings.backup_include_covers,
             "counts": counts,
         }
@@ -231,7 +232,7 @@ def restore_backup(settings: Settings, name: str) -> Path:
         settings.config_dir.mkdir(parents=True, exist_ok=True)
         kept = settings.db_path
         if settings.db_path.exists():
-            stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+            stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
             kept = settings.db_path.with_name(f"glossbox.db.before-restore-{stamp}")
             settings.db_path.replace(kept)
         for extra in ("glossbox.db-wal", "glossbox.db-shm"):

@@ -101,6 +101,7 @@ class Settings:
     backup_interval_hours: int = 24
     backup_keep: int = 7
     backup_include_covers: bool = False
+    page_cache_mb: int = 1024
 
     @property
     def db_path(self) -> Path:
@@ -109,6 +110,10 @@ class Settings:
     @property
     def covers_dir(self) -> Path:
         return self.config_dir / "covers"
+
+    @property
+    def page_cache_dir(self) -> Path:
+        return self.config_dir / "cache" / "pages"
 
     @property
     def scan_reports_dir(self) -> Path:
@@ -138,4 +143,5 @@ class Settings:
             backup_interval_hours=_int("GLOSSBOX_BACKUP_INTERVAL_HOURS", 24, minimum=0),
             backup_keep=_int("GLOSSBOX_BACKUP_KEEP", 7, minimum=1),
             backup_include_covers=_bool("GLOSSBOX_BACKUP_INCLUDE_COVERS", False),
+            page_cache_mb=_int("GLOSSBOX_PAGE_CACHE_MB", 1024, minimum=0),
         )

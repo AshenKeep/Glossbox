@@ -6,8 +6,8 @@
  NAS folders (your files)  ──read──▶  Scanner  ──writes──▶  SQLite index + covers
                                                               │
                                      Web app (FastAPI) ◀──reads┘
-                                       ├─ Status page at / and JSON API (now)
-                                       ├─ Admin and user web pages (Step 2)
+                                       ├─ Library pages, reader, Admin and JSON API (now)
+                                       ├─ Login and per-user access (next)
                                        └─ OPDS feed for Panels (Step 3)
 ```
 
@@ -29,7 +29,13 @@
 | `src/glossbox/formats/` | One reader per file type (pdf, archive, epub) |
 | `src/glossbox/covers.py` | Saves and deletes cover thumbnails |
 | `src/glossbox/app.py` | Web app and the scan scheduler |
-| `src/glossbox/statuspage.py` | The HTML status page at `/`, and the shared page style |
+| `src/glossbox/layout.py` | Shared page frame: top bar, library switcher, search, Admin menu, theme toggle, icons |
+| `src/glossbox/ui.py` | Library grid, series and issue pages |
+| `src/glossbox/reader.py` | The reader page shell (behaviour is in `static/reader.js`) |
+| `src/glossbox/pages.py` | Serves pages to the reader: render, resize, disk cache |
+| `src/glossbox/static/` | `app.css` (site style), `reader.css` and `reader.js` (the reader) |
+| `src/glossbox/timefmt.py` | Shows stored UTC times in the local zone (`TZ`) |
+| `src/glossbox/statuspage.py` | The Admin status page at `/admin`, with the scan progress bar |
 | `src/glossbox/logpages.py` | The Logs pages: list, view and download log files |
 | `src/glossbox/logsetup.py` | Log format, daily log file, noise filters |
 | `src/glossbox/reports.py` | Writes and prunes the per-scan reports |
@@ -76,6 +82,26 @@ The `meta_source` column records where an item's metadata came from
   ("partly damaged").
 - Nothing is extracted to disk. Only the cover image and `ComicInfo.xml`
   are read into memory, and each with a size cap.
+
+## The web reader
+
+- The browser asks for one page at a time:
+  `/api/v1/items/<id>/pages/<n>?w=<width>`. The width is rounded up to one of
+  a few fixed sizes (480 to 2560 px) so cached pages get reused.
+- **PDF** pages are rendered by PDFium at that width. PDFium is not
+  thread-safe, so every PDFium call (scanner and reader) holds one lock.
+- **Archive** pages are read from the archive and scaled down if wider than
+  asked; a JPEG that is already small enough is sent as it is. libarchive has
+  to read through the archive to reach a page, so the next few pages are read
+  in the same pass and cached too.
+- Prepared pages go in `config/cache/pages/<item>-<mtime>-<size>/`, so a
+  changed file never shows stale pages. When the cache is over
+  `GLOSSBOX_PAGE_CACHE_MB`, the least recently used pages are deleted.
+- Only one request at a time prepares pages for the same item, so a fast
+  page-turner doesn't start several reads of the same archive.
+- The reader itself is plain JavaScript with no build step. It keeps only
+  display preferences (mode, fit, direction) in the browser. Saving the
+  reading position needs logins, so it comes with them.
 
 ## Builds
 

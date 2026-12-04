@@ -75,12 +75,12 @@ def test_status_page(settings: Settings):
     app = create_app(settings, start_scheduler=False)
     with TestClient(app) as client:
         # Before any scan: page still renders
-        r = client.get("/")
+        r = client.get("/admin")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
         assert "Glossbox" in r.text and "Nothing indexed yet" in r.text
 
         app.state.scanner.scan_all()
-        r = client.get("/")
+        r = client.get("/admin")
         assert r.status_code == 200
         assert "Main" in r.text
         assert "/api/v1/items/" in r.text  # cover thumbnails
@@ -98,7 +98,9 @@ def test_status_page_escapes_file_names(tmp_path):
         libraries=[],
         last_scans=[],
         recent=[],
-        errors=[{"library": "L", "rel_path": "<script>x</script>.pdf", "error": "e", "size": 1}],
+        errors=[
+            {"id": 1, "library": "L", "rel_path": "<script>x</script>.pdf", "error": "e", "size": 1}
+        ],
     )
     assert "<script>x</script>" not in html
     assert "&lt;script&gt;" in html

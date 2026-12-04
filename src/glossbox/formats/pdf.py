@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pypdfium2 as pdfium
+from PIL import Image
 
 from glossbox.formats.base import FormatError, ItemMeta, clean
+
+# PDFium is not thread-safe, and the scanner and the web reader can both use
+# it at once. Every PDFium call in Glossbox holds this lock.
+PDFIUM_LOCK = threading.RLock()
 
 # Titles that PDF tools write by default and that mean nothing.
 _JUNK_TITLES = ("untitled", "microsoft word -", "adobe indesign", "pdf")
 
 
 def read_pdf(path: Path, cover_width: int) -> ItemMeta:
+    with PDFIUM_LOCK:
+        return _read_pdf(path, cover_width)
+
+
+def _read_pdf(path: Path, cover_width: int) -> ItemMeta:
     try:
         doc = pdfium.PdfDocument(str(path))
     except pdfium.PdfiumError as exc:
@@ -45,3 +56,24 @@ def read_pdf(path: Path, cover_width: int) -> ItemMeta:
         )
     finally:
         doc.close()
+
+
+def render_pdf_page(path: Path, index: int, width: int) -> Image.Image:
+    """Render one page (0-based) about `width` pixels wide, for the web reader."""
+    with PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(str(path))
+        except pdfium.PdfiumError as exc:
+            raise FormatError(f"cannot open PDF: {exc}") from exc
+        try:
+            if not 0 <= index < len(doc):
+                raise FormatError(f"page {index + 1} is out of range")
+            page = doc[index]
+            try:
+                width_pt, _ = page.get_size()
+                scale = max(0.2, min(5.0, width / max(width_pt, 1)))
+                return page.render(scale=scale).to_pil().convert("RGB")
+            finally:
+                page.close()
+        finally:
+            doc.close()

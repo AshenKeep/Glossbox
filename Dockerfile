@@ -18,11 +18,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GLOSSBOX_BACKUP_DIR=/backups \
     GLOSSBOX_PORT=8080
 
+# tzdata:          time zone data, so TZ (e.g. Europe/London) shows local times
 # libarchive13t64: reads CBR / CB7 / CBT archives
 # unar:            lsar/unar (The Unarchiver, LGPL): fallback reader for archives
 #                  libarchive cannot open, e.g. older solid RAR files
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libarchive13t64 unar \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       tzdata libarchive13t64 unar \
     && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user, uid/gid 1000. docker-compose.yml mounts the
