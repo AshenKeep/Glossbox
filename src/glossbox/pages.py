@@ -77,14 +77,30 @@ def _encode(image: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def _fit(data: bytes, width: int) -> bytes:
-    """Scale an image down to `width` if wider; pass small JPEGs through."""
+ROTATIONS = (0, 90, 180, 270)
+
+
+def _rotate(image: Image.Image, rotation: int) -> Image.Image:
+    """Turn clockwise by 90, 180 or 270 degrees."""
+    if rotation == 90:
+        return image.transpose(Image.Transpose.ROTATE_270)
+    if rotation == 180:
+        return image.transpose(Image.Transpose.ROTATE_180)
+    if rotation == 270:
+        return image.transpose(Image.Transpose.ROTATE_90)
+    return image
+
+
+def _fit(data: bytes, width: int, rotation: int = 0) -> bytes:
+    """Turn if asked, then scale down to `width` if wider; pass small JPEGs through."""
     try:
         image = Image.open(io.BytesIO(data))
         image.load()
     except Exception as exc:  # noqa: BLE001 - any decode problem means a damaged page
         raise PageError(f"page image is damaged: {exc}") from exc
-    if image.width <= width and image.format == "JPEG":
+    if rotation:
+        image = _rotate(image, rotation)
+    elif image.width <= width and image.format == "JPEG":
         return data
     if image.width > width:
         height = max(1, round(image.height * width / image.width))
@@ -102,9 +118,10 @@ class PageService:
 
     # -- cache ------------------------------------------------------------
 
-    def _cache_path(self, item: dict, index: int, width: int) -> Path:
+    def _cache_path(self, item: dict, index: int, width: int, rotation: int = 0) -> Path:
         version = f"{item['id']}-{int(item['mtime'])}-{item['size']}"
-        return self.cache_dir / version / f"{index + 1:04d}-{width}.jpg"
+        turn = f"-r{rotation}" if rotation else ""
+        return self.cache_dir / version / f"{index + 1:04d}-{width}{turn}.jpg"
 
     def _store(self, path: Path, data: bytes) -> None:
         if not self.cache_bytes:
@@ -166,10 +183,15 @@ class PageService:
             raise PageError(f"cannot open the archive: {exc}") from exc
         return len(pages)
 
-    def get(self, item: dict, path: Path, index: int, requested_width: int | None) -> bytes:
-        """JPEG (or original JPEG) bytes for page `index` (0-based)."""
+    def get(
+        self, item: dict, path: Path, index: int, requested_width: int | None, rotation: int = 0
+    ) -> bytes:
+        """JPEG (or original JPEG) bytes for page `index` (0-based), turned
+        clockwise by `rotation` degrees (0, 90, 180 or 270)."""
+        if rotation not in ROTATIONS:
+            raise PageError("rotation must be 0, 90, 180 or 270")
         width = pick_width(requested_width)
-        cached = self._cache_path(item, index, width)
+        cached = self._cache_path(item, index, width, rotation)
         if cached.is_file():
             try:
                 os.utime(cached)  # mark as recently used
@@ -181,18 +203,28 @@ class PageService:
             if cached.is_file():  # another request made it while we waited
                 return cached.read_bytes()
             if item["format"] == "pdf":
-                data = self._pdf_page(path, index, width)
+                data = self._pdf_page(path, index, width, rotation)
                 self._store(cached, data)
                 return data
-            return self._archive_page(item, path, index, width)
+            return self._archive_page(item, path, index, width, rotation)
 
-    def _pdf_page(self, path: Path, index: int, width: int) -> bytes:
+    def _pdf_page(self, path: Path, index: int, width: int, rotation: int = 0) -> bytes:
         try:
-            return _encode(render_pdf_page(path, index, width))
+            if rotation in (90, 270):
+                # Render so the page's height becomes the requested width.
+                image = render_pdf_page(path, index, width * 2)
+                image = _rotate(image, rotation)
+                if image.width > width:
+                    height = max(1, round(image.height * width / image.width))
+                    image = image.resize((width, height), Image.Resampling.LANCZOS)
+                return _encode(image)
+            return _encode(_rotate(render_pdf_page(path, index, width), rotation))
         except FormatError as exc:
             raise PageError(str(exc)) from exc
 
-    def _archive_page(self, item: dict, path: Path, index: int, width: int) -> bytes:
+    def _archive_page(
+        self, item: dict, path: Path, index: int, width: int, rotation: int = 0
+    ) -> bytes:
         try:
             source, pages = _archive_pages(path, item["format"])
         except Exception as exc:  # noqa: BLE001
@@ -216,6 +248,8 @@ class PageService:
                 continue
             try:
                 out = _fit(data, width)
+                if offset == 0 and rotation:
+                    turned = _fit(data, width, rotation)
             except PageError as exc:
                 if offset == 0:
                     problem = str(exc)
@@ -223,6 +257,9 @@ class PageService:
             self._store(self._cache_path(item, index + offset, width), out)
             if offset == 0:
                 result = out
+                if rotation:
+                    self._store(self._cache_path(item, index, width, rotation), turned)
+                    result = turned
         if result is None:
             raise PageError(problem or "page could not be read")
         log.debug(

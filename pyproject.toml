@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glossbox"
-version = "0.1.9"
+version = "0.2.1"
 description = "Magazine-first library server with OPDS support"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -45,4 +45,4 @@ ignore = ["S101", "S104"]  # asserts in tests; binding 0.0.0.0 inside a containe
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
 # HTML/JS page templates: long markup lines read better unwrapped
-"src/glossbox/{layout,ui,statuspage,logpages,backuppages,reader,browse,librarypages}.py" = ["E501"]
+"src/glossbox/{layout,ui,statuspage,logpages,backuppages,reader,browse,librarypages,metadatapages}.py" = ["E501"]

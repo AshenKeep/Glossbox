@@ -33,8 +33,8 @@ body { font: 14px/1.4 Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-
   background: #1a202c; border: 1px solid #2a3344; line-height: 1.2;
 }
 .rbtn:hover, #fit:hover { border-color: #8b95a7; }
-.rbtn.on { background: #4d8df6; border-color: #4d8df6; color: #fff; }
-#slider { width: 100%; accent-color: #4d8df6; }
+.rbtn.on { background: #c2185b; border-color: #c2185b; color: #fff; }
+#slider { width: 100%; accent-color: #e2187a; }
 
 #stage {
   position: absolute; inset: 0; outline: none; overflow: auto;
@@ -117,3 +117,19 @@ body { font: 14px/1.4 Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-
   .rbtn, #fit { padding: .3rem .5rem; font-size: 13px; }
   #full { display: none; }
 }
+
+/* rotate menu */
+.rmenu { position: relative; }
+.rmenu summary { list-style: none; }
+.rmenu summary::-webkit-details-marker { display: none; }
+.rmenu-list {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 190px;
+  display: flex; flex-direction: column; padding: .3rem;
+  background: #141925; border: 1px solid #2a3344; border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+}
+.rmenu-list button {
+  font: inherit; color: #e5e8ee; text-align: left; background: none; border: 0;
+  padding: .45rem .6rem; border-radius: 6px; cursor: pointer;
+}
+.rmenu-list button:hover { background: #1f2633; }

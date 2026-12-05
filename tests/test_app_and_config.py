@@ -85,7 +85,8 @@ def test_status_page(settings: Settings):
         assert "Main" in r.text
         assert "/api/v1/items/" in r.text  # cover thumbnails
         assert "broken.pdf" in r.text  # error list
-        assert client.get("/favicon.ico").status_code == 204
+        icon = client.get("/favicon.ico")
+        assert icon.status_code == 200 and icon.content[:4] == b"\x89PNG"
 
 
 def test_status_page_escapes_file_names(tmp_path):
@@ -93,8 +94,7 @@ def test_status_page_escapes_file_names(tmp_path):
 
     html = statuspage.render(
         version="x",
-        scan_running=False,
-        scanning_library=None,
+        scans=[],
         libraries=[],
         last_scans=[],
         recent=[],

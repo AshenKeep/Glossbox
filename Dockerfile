@@ -24,7 +24,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 #                  libarchive cannot open, e.g. older solid RAR files
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       tzdata libarchive13t64 unar \
+       ca-certificates tzdata libarchive13t64 unar \
     && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user, uid/gid 1000. docker-compose.yml mounts the

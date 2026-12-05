@@ -105,14 +105,20 @@ def test_scanner_never_modifies_files(settings: Settings, library: Path):
     assert before == after
 
 
-def test_only_one_scan_at_a_time(settings: Settings):
+def test_same_library_never_scans_twice_at_once(settings: Settings):
     _prepare(settings)
     scanner = Scanner(settings)
-    scanner._lock.acquire()
+    assert scanner._claim(["Main"], "normal") == ["Main"]
     try:
-        assert scanner.scan_all() is None
+        assert scanner.scan_all() is None  # the only library is busy
+        assert scanner.start() is None
     finally:
-        scanner._lock.release()
+        scanner._release("Main")
+    assert scanner.pause() is True
+    try:
+        assert scanner.scan_all() is None  # paused for a restore
+    finally:
+        scanner.resume()
 
 
 def test_single_library_filter(tmp_path: Path, library: Path):

@@ -46,6 +46,51 @@ _MONTHS = {
 }
 
 
+# Comic-style names: "Saga 001 (2012)", "Saga #12 (of 6) (2019) (Digital)",
+# "Batman v3 015 (2016)". The number must be followed by the end, a space or
+# "(", so dates such as "Time 1965-03-12" never match.
+_COMIC = re.compile(
+    r"^(?P<name>.+)"
+    r"\s+(?P<hash>#)?(?P<num>-?\d{1,4}(?:\.\d{1,2})?[A-Za-z]{0,2}|½)"
+    r"(?=$|\s|\()"
+    r"(?:\s*\(of\s*\d+\))?"
+    r"(?:.*?\((?P<year>(?:19|20)\d{2})\))?",
+    re.IGNORECASE,
+)
+
+
+_SEASONS = {
+    "spring",
+    "summer",
+    "autumn",
+    "fall",
+    "winter",
+    "holiday",
+    "christmas",
+    "annual",
+    "special",
+}
+
+
+def comic_name(stem: str) -> tuple[str, str, str | None, int | None] | None:
+    """(series, issue, volume, year) from a comic-style file name, or None."""
+    match = _COMIC.match(stem.strip())
+    if not match:
+        return None
+    num = match.group("num")
+    if not match.group("hash") and _YEAR.match(num):
+        return None  # "Batman 1989" is more likely a year than issue 1989
+    name = match.group("name").strip(" -_.")
+    volume = None
+    vol = re.search(r"\s+v(?:ol(?:ume)?)?\.?\s*(\d{1,4})$", name, re.IGNORECASE)
+    if vol:
+        volume, name = vol.group(1), name[: vol.start()].strip(" -_.")
+    if not name:
+        return None
+    year = int(match.group("year")) if match.group("year") else None
+    return name, num, volume, year
+
+
 def hints_from_path(rel_path: str) -> ItemMeta:
     path = PurePosixPath(rel_path)
     dirs = list(path.parent.parts) if str(path.parent) != "." else []
@@ -70,9 +115,27 @@ def hints_from_path(rel_path: str) -> ItemMeta:
     if " - " in stem:
         prefix, remainder = stem.split(" - ", 1)
         prefix = prefix.strip()
-        if prefix and len(prefix) <= 20:
+        # Magazine style "03 - Wired 2026-03" / "Summer - Wired 2026-06". Not
+        # comic names such as "Superman - Man of Steel 019".
+        looks_like_issue = (
+            any(ch.isdigit() for ch in prefix)
+            or prefix.lower() in _MONTHS
+            or prefix.lower() in _SEASONS
+            or _DATE.search(remainder) is not None
+        )
+        if prefix and len(prefix) <= 20 and looks_like_issue:
             meta.issue = prefix
             rest = remainder.strip()
+
+    comic = None if meta.issue else comic_name(stem)
+    if comic:
+        name, number, volume, comic_year = comic
+        meta.issue = number
+        meta.volume = volume
+        if comic_year and not meta.year:
+            meta.year = comic_year
+        if meta.series is None:
+            meta.series = name
 
     date = _DATE.search(rest) or _DATE.search(stem)
     if date:
@@ -81,7 +144,7 @@ def hints_from_path(rel_path: str) -> ItemMeta:
         meta.year = meta.year or int(year)
         meta.month = int(month)
 
-    if meta.issue:
+    if meta.issue and not comic:
         lowered = meta.issue.lower()
         if meta.issue.isdigit() and 1 <= int(meta.issue) <= 12 and meta.month is None:
             meta.month = int(meta.issue)

@@ -102,6 +102,22 @@ class Settings:
     backup_keep: int = 7
     backup_include_covers: bool = False
     page_cache_mb: int = 1024
+    # Online metadata. Secrets are kept out of repr() so they never reach logs.
+    metadata_sources: tuple[str, ...] = (
+        "metron",
+        "comicvine",
+        "gcd",
+        "wikidata",
+        "internetarchive",
+        "googlebooks",
+    )
+    metadata_auto: bool = True
+    metron_username: str = field(default="", repr=False)
+    metron_password: str = field(default="", repr=False)
+    comicvine_api_key: str = field(default="", repr=False)
+    gcd_username: str = field(default="", repr=False)
+    gcd_password: str = field(default="", repr=False)
+    google_books_api_key: str = field(default="", repr=False)
 
     @property
     def db_path(self) -> Path:
@@ -144,4 +160,19 @@ class Settings:
             backup_keep=_int("GLOSSBOX_BACKUP_KEEP", 7, minimum=1),
             backup_include_covers=_bool("GLOSSBOX_BACKUP_INCLUDE_COVERS", False),
             page_cache_mb=_int("GLOSSBOX_PAGE_CACHE_MB", 1024, minimum=0),
+            metadata_sources=tuple(
+                s.strip().lower()
+                for s in os.environ.get(
+                    "GLOSSBOX_METADATA_SOURCES",
+                    "metron,comicvine,gcd,wikidata,internetarchive,googlebooks",
+                ).split(",")
+                if s.strip()
+            ),
+            metadata_auto=_bool("GLOSSBOX_METADATA_AUTO", True),
+            metron_username=os.environ.get("GLOSSBOX_METRON_USERNAME", "").strip(),
+            metron_password=os.environ.get("GLOSSBOX_METRON_PASSWORD", ""),
+            comicvine_api_key=os.environ.get("GLOSSBOX_COMICVINE_API_KEY", "").strip(),
+            gcd_username=os.environ.get("GLOSSBOX_GCD_USERNAME", "").strip(),
+            gcd_password=os.environ.get("GLOSSBOX_GCD_PASSWORD", ""),
+            google_books_api_key=os.environ.get("GLOSSBOX_GOOGLE_BOOKS_API_KEY", "").strip(),
         )

@@ -35,7 +35,36 @@ META_ROWS = (
     ("character", "Characters", "character"),
     ("team", "Teams", None),
     ("location", "Locations", None),
+    ("issn", "ISSN", None),
+    ("country", "Country", None),
+    ("website", "Website", None),
 )
+
+SOURCE_LABELS = {
+    "metron": "Metron",
+    "comicvine": "Comic Vine",
+    "gcd": "Grand Comics Database",
+    "wikidata": "Wikidata",
+    "internetarchive": "Internet Archive",
+    "googlebooks": "Google Books",
+}
+
+
+def _links_row(links: list[dict]) -> str:
+    """Links to the online records an issue is matched to (also the credit
+    some sites ask for)."""
+    if not links:
+        return ""
+    parts = []
+    for link in links:
+        label = SOURCE_LABELS.get(link["source"], link["source"])
+        if link.get("url"):
+            parts.append(
+                f"<a href='{e(link['url'])}' target=_blank rel='noopener noreferrer'>{e(label)} ↗</a>"
+            )
+        else:
+            parts.append(e(label))
+    return f"<dt>Online records</dt><dd>{' · '.join(parts)}</dd>"
 
 
 def _details(
@@ -45,6 +74,7 @@ def _details(
     back_url: str,
     meta: dict[str, list[str]] | None = None,
     filters: list[str] | None = None,
+    links: list[dict] | None = None,
 ) -> str:
     """Cover, title, alerts, actions and properties, shared by the page and the pop-up."""
     series = item.get("series")
@@ -117,6 +147,7 @@ def _details(
             prop("Added", local(item.get("added_at"))),
             prop("Last scanned", local(item.get("scanned_at"))),
             prop("Metadata from", item.get("meta_source")),
+            _links_row(links or []),
         ]
     )
     item_id = int(item["id"])
@@ -143,6 +174,7 @@ def _details(
       {alerts}
       <div class=actions>{read_btn}
         <a class='btn lg' href='/item/{item_id}/download'>{ICONS["download"]} Download</a>
+        <a class='btn lg' href='/item/{item_id}/metadata'>{ICONS["search"]} Find metadata</a>
       </div>
       {summary}
       <div class=card><div class=card-body><dl class=props>{props}</dl></div></div>
@@ -157,11 +189,12 @@ def item_page(
     crumbs_list: list[tuple[str, str]],
     meta: dict[str, list[str]] | None = None,
     filters: list[str] | None = None,
+    links: list[dict] | None = None,
 ) -> str:
     """The full page for an issue (direct links). Back goes to its folder."""
     folder_url = crumbs_list[-1][1]
     back = f"<a class=btn href='{e(folder_url)}'>&larr; Back to {e(crumbs_list[-1][0])}</a>"
-    details = _details(item, lib, crumbs_list, f"/item/{int(item['id'])}", meta, filters)
+    details = _details(item, lib, crumbs_list, f"/item/{int(item['id'])}", meta, filters, links)
     return f"<div class=toolbar>{back}</div>{details}"
 
 
@@ -171,6 +204,7 @@ def item_panel(
     crumbs_list: list[tuple[str, str]],
     meta: dict[str, list[str]] | None = None,
     filters: list[str] | None = None,
+    links: list[dict] | None = None,
 ) -> str:
     """The issue details for the pop-up. The page fills in the Read button's way back."""
-    return _details(item, lib, crumbs_list, crumbs_list[-1][1], meta, filters)
+    return _details(item, lib, crumbs_list, crumbs_list[-1][1], meta, filters, links)

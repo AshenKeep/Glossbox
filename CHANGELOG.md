@@ -4,6 +4,103 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-05
+
+### Added
+- **Online metadata.** Comics: Metron, Comic Vine and the Grand Comics
+  Database. Magazines: Wikidata (title details: publisher, ISSN, country,
+  language, website), the Internet Archive and Google Books (issues they
+  hold). Details are saved in the database, show in an issue's details and
+  work in the sort options and filters.
+- **Find metadata** button on every issue: check the series, issue and year,
+  pick the sites, search, and **Use this** on the right result. Each result
+  shows how well it fits (out of 100) and links to the site. **Online
+  records** in the issue details link back to each site; **Remove** takes the
+  details off again.
+- **Match a whole series** from a series or folder page: pick the series on a
+  site and Glossbox matches your issues by number in the background. For a
+  magazine on Wikidata, the details go on every issue at once.
+- **Automatic matching of new files**, saving only certain matches (name,
+  issue number and year fit, nothing else close). The rest go to a **review
+  list** on the new **Admin → Metadata** page, with the closest results to
+  pick from. Switchable per library, or everywhere with
+  `GLOSSBOX_METADATA_AUTO`. **Match unmatched now** works through a whole
+  library on request.
+- **Optional `.xml` file next to each matched file** (ComicInfo layout, e.g.
+  `Saga 001.cbz` → `Saga 001.xml`), per library. Glossbox reads these when it
+  scans. The comic file itself is never changed, an `.xml` Glossbox didn't
+  write is never overwritten, and the library must be mounted read-write for
+  this.
+- **Issue numbers from comic file names:** `Saga 001 (2012)`,
+  `Saga #12 (of 6) (2019)`, `Batman v3 015 (2016)` now give the issue, volume
+  and year. Files already in the library get them from their name on the next
+  scan, without being read again.
+- New settings: `GLOSSBOX_METADATA_SOURCES`, `GLOSSBOX_METADATA_AUTO`,
+  `GLOSSBOX_METRON_USERNAME`, `GLOSSBOX_METRON_PASSWORD`,
+  `GLOSSBOX_COMICVINE_API_KEY`, `GLOSSBOX_GCD_USERNAME`,
+  `GLOSSBOX_GCD_PASSWORD`, `GLOSSBOX_GOOGLE_BOOKS_API_KEY`. Logins and keys
+  are read from `.env` only: never shown on a page, stored in the database,
+  logged or backed up.
+
+### Changed
+- Glossbox keeps under each site's published request limits (Metron 20 a
+  minute and 5,000 a day; Comic Vine 200 per kind of lookup an hour) and waits
+  when a site says to slow down.
+- A `Name - Something` file name is only read as "issue - title" when the
+  first part looks like an issue (a number, month or season, or a date
+  follows), so `Superman - Man of Steel 019.cbr` is no longer issue
+  "Superman".
+- Database migration v4 (new tables only; nothing existing changes).
+- The image lists `ca-certificates` explicitly, as the metadata sites are
+  reached over HTTPS.
+
+## [0.2.0] - 2026-12-05
+
+### Added
+- **Scan one library at a time:** each library's row on Admin → Status has
+  its own **Scan / Retry failed / Full** buttons. The top buttons are now
+  **Scan all / Retry failed / Full rescan** for every library.
+- **Libraries scan at the same time**, each on its own thread, with a
+  progress bar each. A long comics scan no longer holds up magazines.
+  Starting a library that is already scanning is skipped.
+- **Scan reports show the whole library**, not only the files read in that
+  scan: total items, unreadable, worth a look (by type), and a list of files
+  **still unreadable from earlier scans**. Before, a scan that skipped your
+  broken files reported "0 errors" even though they were still broken.
+- **Rotate in the reader:** the ⟳ menu or `T` turns the page(s) on screen
+  90° clockwise; **Rotate all pages** (`Shift`+`T`) for issues scanned
+  sideways; **Reset rotation**. The server turns the image so it fits
+  properly; rotations are remembered per issue in the browser. The page API
+  takes `rot=0|90|180|270`.
+- **New logo and icons:** fanned pages with a magenta "G", in the top bar
+  (following the light or dark theme), as the browser icon and as a phone
+  home-screen icon.
+
+### Changed
+- **Magenta accent** across the site and reader, replacing blue. Buttons use
+  a deeper magenta so white text stays easy to read.
+- **Time left** is based on the last three minutes of progress instead of
+  the average since the start, so it no longer swings between skipped files
+  and files that need reading. Progress also shows how many files were
+  actually read.
+- The reader asks for each page at the width it will be drawn, from the
+  page's shape, instead of always the full window width (pages were
+  sometimes requested 4000 px wide).
+- `GET /api/v1/stats`: `progress` is now a list (one entry per library
+  scanning) and `scanning` lists the libraries; `scanning_library` and
+  `scan_mode` are gone.
+
+### Fixed
+- **Scans with nothing to do were about 4× slower since 0.1.6** (about 24 s
+  instead of 6–8 s for 20,000 files on the NAS). The file list for the
+  progress bar was built first and each file checked minutes later, missing
+  the NAS client's short-lived cache of file details. Each file is checked
+  again as its folder is listed. (Likely cause, confirmed in the code; the
+  hourly scan time in the log will show whether it's back to normal.)
+- Scans now save each file as soon as it's read, so a scan never holds the
+  database's write lock while reading slow files (needed for parallel
+  scans).
+
 ## [0.1.9] - 2026-12-05
 
 ### Added

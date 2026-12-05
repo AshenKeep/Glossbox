@@ -174,14 +174,14 @@ def test_web_restore_refused_while_scanning(bsettings: Settings):
     app = create_app(bsettings, start_scheduler=False)
     info = backup.create_backup(bsettings)
     with TestClient(app) as client:
-        app.state.scanner._lock.acquire()
+        app.state.scanner._claim(["Main"], "normal")  # pretend Main is scanning
         try:
             r = client.post(
                 "/api/v1/backups/restore", json={"file": info.name, "confirm": "RESTORE"}
             )
             assert r.status_code == 409
         finally:
-            app.state.scanner._lock.release()
+            app.state.scanner._release("Main")
 
 
 def test_cli_backup_list_restore(bsettings: Settings, monkeypatch, capsys):

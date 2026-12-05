@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from glossbox import __version__
-from glossbox.layout import e
+from glossbox.layout import HEAD_ICONS, e
 
 
 def render(item: dict, page_count: int, back_url: str) -> str:
@@ -24,6 +24,7 @@ def render(item: dict, page_count: int, back_url: str) -> str:
 <meta name=viewport content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{e(title)} · Glossbox</title>
 <link rel=stylesheet href="/static/reader.css?v={e(__version__)}">
+{HEAD_ICONS}
 </head>
 <body>
 <div id=reader>
@@ -47,6 +48,14 @@ def render(item: dict, page_count: int, back_url: str) -> str:
       <option value=width>Fit width</option>
       <option value=height>Fit height</option>
     </select>
+    <details class=rmenu id=rotate>
+      <summary class=rbtn title="Rotate (T)">&#x27F3;</summary>
+      <div class=rmenu-list>
+        <button data-rot=page>Rotate this page</button>
+        <button data-rot=all>Rotate all pages</button>
+        <button data-rot=reset>Reset rotation</button>
+      </div>
+    </details>
     <button class=rbtn id=dir title="Reading direction (R)">LTR</button>
     <button class=rbtn id=full title="Full screen (Enter)">&#x26F6;</button>
   </header>

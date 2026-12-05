@@ -65,6 +65,24 @@ def render_report(result: ScanResult, library_path: Path) -> str:
         f"  Errors     {result.errors:>10,}",
         f"  Warnings   {len(result.warnings):>10,}",
     ]
+    totals = result.totals or {}
+    if totals:
+        unreadable = totals.get("unreadable", [])
+        all_warnings = totals.get("warnings", [])
+        lines += [
+            "",
+            "Whole library now (not just the files read in this scan)",
+            "-" * 60,
+            f"  Items          {totals.get('items', 0):>10,}",
+            f"  Unreadable     {len(unreadable):>10,}",
+            f"  Worth a look   {len(all_warnings):>10,}",
+        ]
+        if all_warnings:
+            counts = {k: 0 for k in WARNING_KINDS}
+            for _rel, warning in all_warnings:
+                for kind in warning_kinds(warning):
+                    counts[kind] += 1
+            lines += [f"      {n:>6,}  {WARNING_KINDS[k]}" for k, n in counts.items() if n]
 
     if result.warnings:
         counts = {k: 0 for k in WARNING_KINDS}
@@ -94,6 +112,26 @@ def render_report(result: ScanResult, library_path: Path) -> str:
             ]
         if len(result.failures) > MAX_LISTED:
             lines.append(f"... and {len(result.failures) - MAX_LISTED:,} more")
+
+    this_scan = {rel for rel, _e, _s in result.failures}
+    earlier = [x for x in (result.totals or {}).get("unreadable", []) if x[0] not in this_scan]
+    if earlier:
+        lines += [
+            "",
+            f"Still unreadable from earlier scans ({len(earlier):,})",
+            "-" * 60,
+            "These were not read again this time (unchanged since they failed).",
+            "Replace them, then use Retry failed.",
+            "",
+        ]
+        for rel, error, size in earlier[:MAX_LISTED]:
+            lines += [
+                f"* {rel}" + (f"  [{_size(size)}]" if size else ""),
+                f"    Why:    {explain(error)}",
+                "",
+            ]
+        if len(earlier) > MAX_LISTED:
+            lines.append(f"... and {len(earlier) - MAX_LISTED:,} more")
 
     if result.removed_paths:
         lines += ["", f"Removed from the index ({len(result.removed_paths):,})", "-" * 60]

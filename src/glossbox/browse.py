@@ -674,6 +674,7 @@ class Page:
         hidden: dict | None = None,
         base_url: str | None = None,
         empty: str = "Nothing here yet. Run a scan from Admin → Status.",
+        actions: str = "",
     ) -> str:
         level = self.chosen[0] if self.chosen else "groups"
         sorts = self.allowed_sorts(level)
@@ -746,13 +747,34 @@ class Page:
   {crumb_html}
   <div class=page-header>
     <div><div class=pretitle>{e(pretitle)}</div><h1 class=page-title>{e(title)}</h1></div>
-    <span class=grow></span><div class=muted>{e(count_text)}</div>
+    <span class=grow></span><div class=muted>{e(count_text)}</div>{actions}
   </div>
   {self.tabs()}
   <div class=browse-tools>{toolbar}{self.filter_bar(filter_keep)}</div>
   {grid}
   {pager}
 """
+
+
+def match_button(lib_id: int, rows: list[dict]) -> str:
+    """ "Find metadata" for the series most of these issues belong to."""
+    counts: dict[str, int] = {}
+    years: dict[str, int] = {}
+    for r in rows:
+        name = r.get("series")
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+            if r.get("year"):
+                years[name] = min(years.get(name, 9999), r["year"])
+    if not counts:
+        return ""
+    name = max(counts, key=counts.get)
+    if counts[name] * 2 < len(rows):
+        return ""  # a mixed folder: no single series to match
+    href = f"/library/{int(lib_id)}/metadata?" + urlencode(
+        {"series": name, "year": years.get(name, "")}
+    )
+    return f"<a class=btn href='{e(href)}' title='Look this series up online'>Find metadata</a>"
 
 
 def _plural(n: int, one: str, many: str | None = None) -> str:
@@ -871,6 +893,7 @@ def folders_page(
         count_text=" · ".join(bits),
         crumbs=crumbs,
         hidden={"path": path},
+        actions=match_button(pg.lib["id"], files) if files and path else "",
     )
 
 
@@ -1028,6 +1051,7 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
             crumbs=crumbs,
             hidden={"name": name},
             base_url=base,
+            actions=match_button(lib_id, items),
         )
 
     if year is not None:
@@ -1047,6 +1071,7 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
         crumbs=crumbs,
         hidden={"name": name, "year": year if year is not None else ""},
         base_url=base,
+        actions=match_button(lib_id, items),
     )
 
 

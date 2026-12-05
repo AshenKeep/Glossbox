@@ -113,6 +113,40 @@ MIGRATIONS: list[str] = [
     CREATE INDEX items_publisher ON items (library_id, publisher);
     CREATE INDEX items_year ON items (library_id, year);
     """,
+    # v4: online metadata. item_links = which record on which site an issue is
+    # matched to. item_external = the record that was applied (kept so it is
+    # re-applied after the file is re-read). match_queue = auto-match work and
+    # the review list.
+    """
+    CREATE TABLE item_links (
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        source      TEXT NOT NULL,
+        source_id   TEXT NOT NULL,
+        url         TEXT,
+        PRIMARY KEY (item_id, source)
+    );
+    CREATE TABLE item_external (
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        source      TEXT NOT NULL,
+        source_id   TEXT NOT NULL,
+        method      TEXT NOT NULL DEFAULT 'manual' CHECK (method IN ('manual', 'auto', 'series')),
+        score       INTEGER,
+        data        TEXT NOT NULL,
+        applied_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (item_id, source)
+    );
+    CREATE TABLE match_queue (
+        item_id     INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+        status      TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'review', 'none', 'error', 'skipped')),
+        pin_source  TEXT,
+        pin_series  TEXT,
+        candidates  TEXT,
+        note        TEXT,
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    CREATE INDEX match_queue_status ON match_queue (status);
+    """,
 ]
 
 

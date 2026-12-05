@@ -33,12 +33,17 @@ from glossbox import (
     layout,
     librarypages,
     logpages,
+    metadatapages,
     reader,
     statuspage,
     ui,
 )
 from glossbox.backup import BackupRunner
 from glossbox.config import Settings
+from glossbox.metadata import store as meta_store
+from glossbox.metadata.base import Query as MetaQuery
+from glossbox.metadata.http import SourceError
+from glossbox.metadata.service import Metadata
 from glossbox.pages import PageError, PageService
 from glossbox.scanner import SCAN_MODES, Scanner
 
@@ -67,6 +72,31 @@ FOLDER_ART = ("folder.jpg", "folder.png", "cover.jpg", "cover.png", "poster.jpg"
 FOLDER_ART_TTL = 600  # seconds to remember whether a folder has art
 LIB_COOKIE = "glossbox_library"
 COOKIE_AGE = 365 * 24 * 3600
+
+
+class MetadataPick(BaseModel):
+    source: str
+    source_id: str
+    score: int | None = None
+
+
+class MetadataRemove(BaseModel):
+    source: str | None = None
+
+
+class SeriesPick(BaseModel):
+    series: str
+    source: str
+    source_id: str
+
+
+class MetadataSettings(BaseModel):
+    auto: bool
+    sidecar: bool
+
+
+class QueueClear(BaseModel):
+    status: str
 
 
 class RestoreRequest(BaseModel):
@@ -139,18 +169,23 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     page_service = PageService(settings.page_cache_dir, settings.page_cache_mb)
     scheduler = Scheduler(settings, scanner, backups)
     restore_lock = threading.Lock()
+    metadata = Metadata(settings, reindex=scanner.reindex_item, is_paused=lambda: scanner.paused)
+    scanner.on_new_items = metadata.new_items
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if start_scheduler:
             scheduler.start()
+            metadata.start()
         yield
         scheduler.stop()
+        metadata.stop()
 
     app = FastAPI(title="Glossbox", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.scanner = scanner
     app.state.backups = backups
+    app.state.metadata = metadata
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
     def query(sql: str, params: tuple = ()) -> list[dict]:
@@ -412,7 +447,11 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         config = lib_config(lib["id"])
         view = browse.resolve_view(config, None, request.cookies.get(view_cookie(lib["id"])))
         crumbs = browse.item_crumbs(item, lib, view)
-        return HTMLResponse(ui.item_panel(item, lib, crumbs, item_meta(item_id), config["filters"]))
+        return HTMLResponse(
+            ui.item_panel(
+                item, lib, crumbs, item_meta(item_id), config["filters"], item_links(item_id)
+            )
+        )
 
     @app.get("/item/{item_id}", response_class=HTMLResponse, include_in_schema=False)
     def item_view(request: Request, item_id: int) -> Response:
@@ -422,7 +461,9 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         view = browse.resolve_view(config, None, request.cookies.get(view_cookie(lib["id"])))
         crumbs = browse.item_crumbs(item, lib, view)
         title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
-        body = ui.item_page(item, lib, crumbs, item_meta(item_id), config["filters"])
+        body = ui.item_page(
+            item, lib, crumbs, item_meta(item_id), config["filters"], item_links(item_id)
+        )
         return remember(wrap(title, body, current_library=lib), lib["id"])
 
     def item_meta(item_id: int) -> dict[str, list[str]]:
@@ -431,6 +472,202 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             return browse.item_meta(c, item_id)
         finally:
             c.close()
+
+    def item_links(item_id: int) -> list[dict]:
+        c = db.connect(settings.db_path)
+        try:
+            return meta_store.links(c, item_id)
+        finally:
+            c.close()
+
+    # -- online metadata ------------------------------------------------------
+
+    def _int_or_none(value: str | None) -> int | None:
+        try:
+            return int(value) if value not in (None, "") else None
+        except ValueError:
+            return None
+
+    @app.get("/item/{item_id}/metadata", response_class=HTMLResponse, include_in_schema=False)
+    def item_metadata(
+        item_id: int,
+        series: str | None = None,
+        issue: str | None = None,
+        year: str | None = None,
+        source: list[str] = Query(default=[]),  # noqa: B008
+        go: str | None = None,
+    ) -> Response:
+        item = get_item(item_id)
+        lib = get_library(item["library_id"])
+        sources = [s for s in metadata.sources.values() if lib["kind"] in s.kinds]
+        form = {
+            "series": (item.get("series") or item.get("title") or "") if series is None else series,
+            "issue": (item.get("issue") or "") if issue is None else issue,
+            "year": str(item.get("year") or "") if year is None else year,
+        }
+        picked = source or [s.name for s in sources if s.ready and s.issue_level]
+        results, errors = None, {}
+        if go:
+            search_query = MetaQuery(
+                series=form["series"].strip(),
+                issue=form["issue"].strip(),
+                year=_int_or_none(form["year"].strip()),
+                month=item.get("month"),
+            )
+            results, errors = metadata.search(lib["kind"], search_query, picked)
+        body = metadatapages.item_page(
+            item, lib, sources, picked, form, results, errors, item_links(item_id), ui.SOURCE_LABELS
+        )
+        return remember(wrap("Find metadata", body, current_library=lib), lib["id"])
+
+    @app.post("/api/v1/items/{item_id}/metadata")
+    def apply_metadata(item_id: int, body: MetadataPick) -> dict:
+        get_item(item_id)
+        try:
+            changed = metadata.apply(item_id, body.source, body.source_id, "manual", body.score)
+        except SourceError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+        return {"applied": len(changed), "items": changed[:50]}
+
+    @app.post("/api/v1/items/{item_id}/metadata/remove")
+    def remove_metadata(item_id: int, body: MetadataRemove) -> dict:
+        get_item(item_id)
+        metadata.undo(item_id, body.source)
+        return {"removed": True}
+
+    @app.post("/api/v1/items/{item_id}/metadata/skip")
+    def skip_metadata(item_id: int) -> dict:
+        get_item(item_id)
+        metadata.skip(item_id)
+        return {"skipped": True}
+
+    @app.get("/library/{library_id}/metadata", response_class=HTMLResponse, include_in_schema=False)
+    def series_metadata(
+        library_id: int,
+        series: str = "",
+        year: str = "",
+        source: list[str] = Query(default=[]),  # noqa: B008
+        go: str | None = None,  # noqa: ARG001 - sent by the form's button
+    ) -> Response:
+        lib = get_library(library_id)
+        if not series.strip():
+            raise HTTPException(status_code=400, detail="which series? add ?series=Name")
+        sources = metadata.series_sources(lib["kind"])
+        picked = source or [s.name for s in sources]
+        counts = query(
+            "SELECT COUNT(*) AS n, SUM(CASE WHEN id IN (SELECT item_id FROM item_external) "
+            "THEN 1 ELSE 0 END) AS matched FROM items WHERE library_id = ? "
+            "AND series = ? COLLATE NOCASE",
+            (library_id, series),
+        )[0]
+        # Search straight away (one request per source); the form searches again.
+        results, errors = metadata.search_series(
+            lib["kind"], series.strip(), _int_or_none(year.strip()), picked
+        )
+        body = metadatapages.series_page(
+            lib,
+            series,
+            year,
+            counts["n"] or 0,
+            counts["matched"] or 0,
+            sources,
+            picked,
+            results,
+            errors,
+        )
+        return remember(wrap(f"Match {series}", body, current_library=lib), library_id)
+
+    @app.post("/api/v1/libraries/{library_id}/metadata/series")
+    def apply_series(library_id: int, body: SeriesPick) -> dict:
+        get_library(library_id)
+        try:
+            source = metadata.get(body.source)
+            if not source.issue_level:
+                n = metadata.apply_title(library_id, body.series, body.source, body.source_id)
+                return {"applied": n, "queued": 0}
+        except SourceError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+        ids = [
+            r["id"]
+            for r in query(
+                "SELECT id FROM items WHERE library_id = ? AND series = ? COLLATE NOCASE "
+                "AND error IS NULL",
+                (library_id, body.series),
+            )
+        ]
+        if not ids:
+            raise HTTPException(status_code=404, detail="no issues of that series in this library")
+        return {"applied": 0, "queued": metadata.enqueue(ids, body.source, body.source_id)}
+
+    @app.post("/api/v1/libraries/{library_id}/metadata/queue")
+    def queue_library(library_id: int) -> dict:
+        get_library(library_id)
+        return {"queued": metadata.queue_unmatched(library_id)}
+
+    @app.put("/api/v1/libraries/{library_id}/metadata/settings")
+    def metadata_settings(library_id: int, body: MetadataSettings) -> dict:
+        get_library(library_id)
+        c = db.connect(settings.db_path)
+        try:
+            return meta_store.save_library_settings(c, library_id, body.auto, body.sidecar)
+        finally:
+            c.close()
+
+    @app.post("/api/v1/metadata/queue/clear")
+    def clear_queue(body: QueueClear) -> dict:
+        if body.status not in ("none", "error", "skipped"):
+            raise HTTPException(status_code=400, detail="status must be none, error or skipped")
+        return {"cleared": metadata.clear_queue(body.status)}
+
+    @app.get("/api/v1/metadata")
+    def metadata_status() -> dict:
+        return {
+            "sources": [
+                {
+                    "name": s.name,
+                    "label": s.label,
+                    "enabled": s.name in metadata.sources,
+                    "ready": s.ready,
+                    "missing": s.missing(),
+                    "kinds": list(s.kinds),
+                }
+                for s in metadata.all.values()
+            ],
+            "auto": settings.metadata_auto,
+            "queue": metadata.counts(),
+            "matcher": {k: v for k, v in metadata.state.items() if k != "error"}
+            | {"note": metadata.state.get("error")},
+        }
+
+    @app.get("/admin/metadata", response_class=HTMLResponse, include_in_schema=False)
+    def metadata_admin(page: int = 1) -> HTMLResponse:
+        page = max(1, page)
+        per_page = 50
+        libs = query("SELECT * FROM libraries ORDER BY name")
+        c = db.connect(settings.db_path)
+        try:
+            lib_settings = {
+                int(lib["id"]): meta_store.library_settings(c, lib["id"], settings.metadata_auto)
+                for lib in libs
+            }
+        finally:
+            c.close()
+        body = metadatapages.admin_page(
+            list(metadata.all.values()),
+            set(metadata.sources),
+            libs,
+            lib_settings,
+            metadata.counts(),
+            dict(metadata.state),
+            metadata.review_list(per_page, (page - 1) * per_page),
+            metadata.recent(),
+            ui.SOURCE_LABELS,
+            settings.metadata_auto,
+            metadata.review_count(),
+            page,
+            per_page,
+        )
+        return wrap("Metadata", body, active="/admin/metadata")
 
     # -- admin: library settings ---------------------------------------------
 
@@ -505,12 +742,13 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         return {"id": item_id, "format": item["format"], "count": count}
 
     @app.get("/api/v1/items/{item_id}/pages/{page_no}")
-    def item_page_image(item_id: int, page_no: int, w: int | None = None) -> Response:
-        """Page `page_no` (1-based) as a JPEG, scaled to about `w` pixels wide."""
+    def item_page_image(item_id: int, page_no: int, w: int | None = None, rot: int = 0) -> Response:
+        """Page `page_no` (1-based) as a JPEG, scaled to about `w` pixels wide,
+        turned clockwise by `rot` degrees (0, 90, 180 or 270)."""
         item = get_item(item_id)
         path = item_path(item)
         try:
-            data = page_service.get(item, path, page_no - 1, w)
+            data = page_service.get(item, path, page_no - 1, w, rot)
         except PageError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         return Response(
@@ -539,14 +777,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         )
         page = statuspage.render(
             version=__version__,
-            scan_running=scanner.running,
-            scanning_library=scanner.current,
+            scans=scanner.progress(),
             libraries=libraries,
             last_scans=last_runs,
             recent=recent,
             errors=errors,
             backup_note=backup_note(),
-            progress=scanner.progress(),
         )
         return wrap("Status", page, active="/admin")
 
@@ -656,8 +892,8 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from None
         if not restore_lock.acquire(blocking=False):
             raise HTTPException(status_code=409, detail="a restore is already in progress")
-        # Pause scans and backups for the duration.
-        if not scanner._lock.acquire(blocking=False):
+        # Pause scans for the duration.
+        if not scanner.pause():
             restore_lock.release()
             raise HTTPException(status_code=409, detail="a scan is running; try again after it")
         try:
@@ -682,12 +918,17 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             log.warning("Restored backup %s (previous database kept as %s)", name, kept.name)
             return {"restored": name, "safety_backup": safety.name, "previous_db": kept.name}
         finally:
-            scanner._lock.release()
+            scanner.resume()
             restore_lock.release()
 
     @app.get("/favicon.ico", include_in_schema=False)
-    def favicon() -> Response:
-        return Response(status_code=204)
+    def favicon() -> FileResponse:
+        # Browsers ask for /favicon.ico regardless; a PNG works in all current ones.
+        return FileResponse(
+            Path(__file__).parent / "static" / "favicon-32.png",
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=604800"},
+        )
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -699,8 +940,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         return {
             "version": __version__,
             "scan_running": scanner.running,
-            "scanning_library": scanner.current,
-            "scan_mode": scanner.current_mode,
+            "scanning": scanner.running_libraries(),
             "progress": scanner.progress(),
             "libraries": libraries,
             "last_scans": last_runs,
@@ -747,19 +987,24 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     @app.post("/api/v1/scan", status_code=202)
     def start_scan(library: str | None = None, mode: str = "normal") -> dict:
-        """mode: normal (new/changed files), full (re-read everything) or
+        """Scan every library (each on its own thread, at the same time) or one
+        library by name.
+
+        mode: normal (new/changed files), full (re-read everything) or
         retry-failed (re-read files that failed last time)."""
         if mode not in SCAN_MODES:
             raise HTTPException(
                 status_code=400, detail=f"mode must be one of: {', '.join(SCAN_MODES)}"
             )
-        if scanner.running or restore_lock.locked():
-            raise HTTPException(status_code=409, detail="a scan or restore is already running")
-        threading.Thread(
-            target=scanner.scan_all,
-            kwargs={"only_library": library, "mode": mode},
-            daemon=True,
-        ).start()
-        return {"status": "started", "library": library, "mode": mode}
+        if restore_lock.locked() or scanner.paused:
+            raise HTTPException(status_code=409, detail="a restore is running")
+        if library is not None and not any(
+            lib["name"].lower() == library.lower() for lib in nav_libraries()
+        ):
+            raise HTTPException(status_code=404, detail="no such library")
+        started = scanner.start(only_library=library, mode=mode)
+        if started is None:
+            raise HTTPException(status_code=409, detail="already scanning")
+        return {"status": "started", "libraries": started, "mode": mode}
 
     return app

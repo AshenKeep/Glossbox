@@ -11,6 +11,27 @@ from html import escape
 
 from glossbox import __version__
 
+# The Glossbox mark: two page outlines fanned behind a front page whose outline
+# is a "G". Inline so its greys and paper colour follow the light/dark theme.
+LOGO_MARK = (
+    '<svg class=logo viewBox="0 0 64 64" fill="none" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true">'
+    '<rect class=lg-b2 x="16" y="10" width="30" height="42" rx="5" transform="rotate(-22 17 53)" stroke-width="3.5"/>'
+    '<rect class=lg-b1 x="16" y="10" width="30" height="42" rx="5" transform="rotate(-11 17 53)" stroke-width="3.5"/>'
+    '<path class=lg-paper d="M18 15 A5 5 0 0 1 23 10 H41 L48 17 V47 A5 5 0 0 1 43 52 H23 A5 5 0 0 1 18 47 Z"/>'
+    '<path class=lg-g d="M48 24 V17 L41 10 H23 A5 5 0 0 0 18 15 V47 A5 5 0 0 0 23 52 H43 A5 5 0 0 0 48 47 V33 H35" stroke-width="5"/>'
+    '<path class=lg-g d="M41 10 V17 H48" stroke-width="3"/>'
+    "</svg>"
+)
+
+# Favicon and home-screen icon links, shared with the reader page.
+HEAD_ICONS = (
+    '<link rel=icon type="image/svg+xml" href="/static/favicon.svg">'
+    '<link rel=icon type="image/png" sizes="32x32" href="/static/favicon-32.png">'
+    '<link rel=apple-touch-icon href="/static/apple-touch-icon.png">'
+    '<meta name=theme-color content="#c2185b">'
+)
+
 ICONS = {
     "search": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/>'
@@ -75,6 +96,7 @@ def _admin_menu(active: str | None) -> str:
     links = [
         ("/admin", "Status"),
         ("/admin/libraries", "Libraries"),
+        ("/admin/metadata", "Metadata"),
         ("/logs", "Logs"),
         ("/backups", "Backups"),
     ]
@@ -114,10 +136,11 @@ def page(
 <title>{e(title)} · Glossbox</title>
 {_THEME_BOOT}
 <link rel=stylesheet href="/static/app.css?v={e(__version__)}">
+{HEAD_ICONS}
 </head>
 <body>
 <header class=topbar>
-  <a class=brand href="/"><span class=logo>G</span>Glossbox<small>v{e(__version__)}</small></a>
+  <a class=brand href="/" aria-label="Glossbox home">{LOGO_MARK}<span class=wordmark><span>Gloss</span><b>box</b></span><small>v{e(__version__)}</small></a>
   {_library_menu(libraries, current_library)}
   {search_box}
   <span class=grow></span>

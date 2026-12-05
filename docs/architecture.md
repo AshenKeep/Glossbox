@@ -32,10 +32,12 @@
 | `src/glossbox/layout.py` | Shared page frame: top bar, library switcher, search, Admin menu, theme toggle, icons |
 | `src/glossbox/browse.py` | The four browse views (folders, titles, series folders, all issues) and their per-library settings |
 | `src/glossbox/librarypages.py` | Admin → Libraries: which views each library offers |
+| `src/glossbox/metadata/` | Online metadata: `http.py` (requests, pacing, key redaction), `base.py` (types, scoring), `comics.py` (Metron, Comic Vine, GCD), `magazines.py` (Wikidata, Internet Archive, Google Books), `store.py` (save, re-apply, undo), `sidecar.py` (`.xml` files), `service.py` (search, apply, background matcher) |
+| `src/glossbox/metadatapages.py` | Find metadata, Match a series, Admin → Metadata |
 | `src/glossbox/ui.py` | The issue details page |
 | `src/glossbox/reader.py` | The reader page shell (behaviour is in `static/reader.js`) |
 | `src/glossbox/pages.py` | Serves pages to the reader: render, resize, disk cache |
-| `src/glossbox/static/` | `app.css` (site style), `reader.css` and `reader.js` (the reader) |
+| `src/glossbox/static/` | `app.css` / `app.js` (site style, issue pop-up), `reader.css` / `reader.js` (the reader), logo and icons |
 | `src/glossbox/timefmt.py` | Shows stored UTC times in the local zone (`TZ`) |
 | `src/glossbox/statuspage.py` | The Admin status page at `/admin`, with the scan progress bar |
 | `src/glossbox/logpages.py` | The Logs pages: list, view and download log files |
@@ -50,8 +52,11 @@
 
 For each field (title, series, issue, year...) the scanner picks, in order:
 
-1. **ComicInfo.xml / EPUB OPF**: someone wrote these on purpose.
-2. **Folder layout**: reliable when your library is tidy.
+0. **Online details you chose** (or a certain automatic match): applied on
+   top of everything below, and re-applied whenever the file is re-read.
+1. **ComicInfo.xml / EPUB OPF**, or a Glossbox `.xml` next to a file that
+   has no metadata inside: someone wrote these on purpose.
+2. **Folder layout and file name**: reliable when your library is tidy.
 3. **PDF info dictionary**: often junk left by the tool that made the PDF
    ("Microsoft Word - draft.docx"), so it is used last. Known junk titles
    are dropped.
@@ -106,6 +111,29 @@ The `meta_source` column records where an item's metadata came from
   closes it and the link reopens it. The full `/item/<id>` page remains for
   direct links.
 
+## Scanning
+
+- Each library scans on its own thread with its own database connection, so
+  libraries scan at the same time. The scanner keeps a list of libraries
+  being scanned; starting one that is already scanning is skipped. A restore
+  pauses scanning (no new scans start; it refuses to begin while any run).
+- Every file read is committed straight away. The slow part, reading the
+  file, never happens while a scan holds SQLite's write lock, so parallel
+  scans don't block each other or time out.
+- PDFs are still read one at a time across all scans (PDFium isn't
+  thread-safe), so two magazine libraries won't gain much from running
+  together; archives (comics) do.
+- Files are listed folder by folder, and each is checked (size, modified
+  time) right after its folder is listed. On a CIFS/SMB share the listing
+  brings those details with it and the client caches them briefly; checking
+  a file minutes later costs a fresh trip to the NAS. The full list is
+  still collected first so progress can show "x of y".
+- Time left is worked out from the last three minutes of progress, not the
+  average since the start: unchanged files take milliseconds and files that
+  need reading take much longer, so the overall average swings about.
+- Reports include the whole library's state after the scan (counts and the
+  files still unreadable from earlier scans), not just this scan's files.
+
 ## Metadata
 
 - Single values live on `items` (title, series, issue, volume, year, month,
@@ -119,6 +147,43 @@ The `meta_source` column records where an item's metadata came from
   normal scan re-reads, once, the files whose metadata came from inside them
   (ComicInfo or PDF info). Files named only by their path aren't re-read,
   because they have nothing more to give.
+  Version 3 reads issue numbers from comic-style file names; files already
+  indexed get them from their name alone, without being read again.
+
+## Online metadata
+
+- **Tables (migration v4):** `item_links (item_id, source, source_id, url)`
+  for every site record an issue is linked to (including the Comic Vine and
+  GCD IDs Metron reports); `item_external (item_id, source, source_id,
+  method, score, data)` holds the record that was applied, as JSON, so a
+  rescan can put it back (`store.reapply`, called from `_index_file`);
+  `match_queue (item_id, status, pin_source, pin_series, candidates, note)`
+  is the matcher's work list and the review list.
+- One issue-level record per issue: applying Comic Vine replaces Metron, and
+  so on. Title-level records (Wikidata) sit alongside and go on every issue
+  with the same series in the library. The page count is never taken from a
+  site.
+- **Scoring** (`base.score`, 0–100): name similarity up to 50 (accents,
+  punctuation, "The" and "(2016)" ignored), issue number +30 or −30, year +15
+  exact, +8 one off, −15 further, month +5. **Certain** = at least 90 and 15
+  ahead of the next result. Review candidates must score 50 or more.
+- **Matcher thread** (`service.Metadata`): takes the oldest `pending` row,
+  tries the sources in `AUTO_ORDER` for the library kind, saves a certain
+  match or marks `review` / `none` / `error`. A pinned row (series match)
+  looks the issue number up in that series' issue list, fetched once and
+  cached. `RateLimited` (the site said 429, or Glossbox's own per-source
+  limit) makes it sleep and retry the same row. It pauses during a restore.
+- New items reach the queue through `Scanner.on_new_items`, only for
+  libraries that already had items before the scan, and only where automatic
+  matching is on (`settings` key `library.<id>.metadata` = `{auto, sidecar}`).
+- **Requests** use the standard library only (`urllib`), HTTPS only, with a
+  `Glossbox/<version>` User-Agent, a 30 s timeout and a `Pace` per source
+  (minimum gap plus per-window counts; Comic Vine per resource). API keys are
+  replaced with `***` in any URL that reaches a log or error message, and
+  `Settings` keeps the secrets out of `repr()`.
+- **Sidecars** (`<stem>.xml`) are ComicInfo with a `Written by Glossbox` note;
+  written atomically through a temp file, never over a file without that
+  note, and removed on undo only if they carry it.
 
 ## Filters and per-library choices
 
@@ -149,6 +214,11 @@ The `meta_source` column records where an item's metadata came from
   and shows those on their own, re-pairing the pages after them.
 - Zoom multiplies the size the fit mode gives; the page is then re-fetched at
   the next larger width (up to 4000 px) so text stays sharp.
+- The reader asks for each page at the width it will be drawn, from the
+  page's shape once known (assumed portrait until then; a wider page is
+  fetched again at the right size).
+- Rotation (`rot=90/180/270`) is done on the server, so the turned page is
+  sized and cached like any other (`…-r90.jpg`).
 - The reader itself is plain JavaScript with no build step. It keeps only
   display preferences (mode, fit, direction) in the browser. Saving the
   reading position needs logins, so it comes with them.

@@ -10,9 +10,13 @@
  *          Zoomed pages are fetched at a higher resolution so text stays
  *          sharp. Drag with the mouse to move around. The zoom level stays as
  *          you turn pages; each new page starts at its top corner.
+ * Rotate:  the ⟳ menu (or T) turns the page(s) on screen 90° clockwise, or
+ *          every page at once. The server turns the image, so a rotated page
+ *          fits the screen properly. Remembered per issue in this browser.
  * Order:   left-to-right or right-to-left (manga).
  * Keys:    arrows turn pages; Page Up/Down and Space scroll a zoomed page first,
- *          then turn; Home / End; 1 2 3 modes; F fit; R direction;
+ *          then turn; Home / End; 1 2 3 modes; F fit; R direction; T rotate
+ *          (Shift+T rotates every page);
  *          Enter full screen; Esc back.
  * Taps:    left third / right third turn pages, middle shows or hides the
  *          controls. While zoomed in, a tap only shows or hides the controls.
@@ -42,6 +46,13 @@
   let index = 0;   // first page of the current view (0-based)
   let zoom = 1;
   const wide = new Set();   // pages known to be wider than tall
+  const aspect = {};        // page -> width / height, once loaded
+
+  // Rotation: per page, plus one for every page; remembered per issue.
+  const ROT_KEY = "glossbox-rot-" + C.id;
+  let rot = { all: 0, pages: {} };
+  try { Object.assign(rot, JSON.parse(localStorage.getItem(ROT_KEY) || "{}")); } catch (e) { /* ignore */ }
+  const rotOf = (i) => ((rot.all || 0) + (rot.pages[i] || 0)) % 360;
   const hash = /p=(\d+)/.exec(location.hash);
   if (hash) index = Math.min(N - 1, Math.max(0, parseInt(hash[1], 10) - 1));
 
@@ -50,18 +61,36 @@
     for (const b of WIDTHS) if (b >= w) return b;
     return WIDTHS[WIDTHS.length - 1];
   }
-  function wantWidth(perView) {
+  // How wide (in screen pixels) page i will be drawn, so the server sends no
+  // more than needed. Until a page has loaded, assume a portrait page; if it
+  // turns out wider, sharpen() fetches it again at the right size.
+  function wantWidth(perView, i) {
     const dpr = window.devicePixelRatio || 1;
-    let base = stage.clientWidth / perView;
-    if (settings.mode === "scroll" && settings.fit === "contain") base = Math.min(base, stage.clientHeight * 0.75);
+    const ratio = aspect[i] || 0.68;
+    const box = stage.clientWidth / perView;
+    let base = box;
+    const fit = perView === 2 && settings.fit === "height" ? "contain" : settings.fit;
+    if (fit === "contain") base = Math.min(box, stage.clientHeight * ratio);
+    else if (fit === "height") base = stage.clientHeight * ratio;
     return bucket(Math.round(base * zoom * dpr));
   }
   function pageUrl(i, perView) {
-    return "/api/v1/items/" + C.id + "/pages/" + (i + 1) + "?w=" + wantWidth(perView);
+    const r = rotOf(i);
+    return "/api/v1/items/" + C.id + "/pages/" + (i + 1) + "?w=" + wantWidth(perView, i) +
+      (r ? "&rot=" + r : "");
   }
   function learn(i, img) {
-    if (img.naturalWidth > img.naturalHeight * 1.05 && !wide.has(i)) {
-      wide.add(i);
+    if (img.naturalWidth && img.naturalHeight) {
+      const known = aspect[i];
+      aspect[i] = img.naturalWidth / img.naturalHeight;
+      if (!known && aspect[i] > 0.75 && img.isConnected) {
+        clearTimeout(setZoom.t);
+        setZoom.t = setTimeout(sharpen, 50);  // wider than assumed: fetch it sharper
+      }
+    }
+    const isWide = img.naturalWidth > img.naturalHeight * 1.05;
+    if (isWide !== wide.has(i)) {
+      if (isWide) wide.add(i); else wide.delete(i);
       if (settings.mode === "spread") {
         const shown = currentPages();
         const now = viewOf(index);
@@ -349,6 +378,41 @@
   const left = () => (settings.rtl ? forward() : backward());
   const right = () => (settings.rtl ? backward() : forward());
 
+  function saveRot() {
+    try { localStorage.setItem(ROT_KEY, JSON.stringify(rot)); } catch (e) { /* ignore */ }
+  }
+  function rotated(pages) {
+    // A turned page has a new shape: forget what we knew about it.
+    pages.forEach(function (i) { delete aspect[i]; wide.delete(i); });
+    saveRot();
+    render();
+  }
+  function rotatePage() {
+    const pages = settings.mode === "scroll" ? [index] : viewOf(index);
+    pages.forEach(function (i) { rot.pages[i] = ((rot.pages[i] || 0) + 90) % 360; });
+    rotated(pages);
+  }
+  function rotateAll() {
+    rot.all = ((rot.all || 0) + 90) % 360;
+    rotated(Array.from({ length: N }, (_v, i) => i));
+  }
+  function resetRot() {
+    rot = { all: 0, pages: {} };
+    rotated(Array.from({ length: N }, (_v, i) => i));
+  }
+  const rotMenu = document.getElementById("rotate");
+  rotMenu.addEventListener("click", function (ev) {
+    const b = ev.target.closest("[data-rot]");
+    if (!b) return;
+    if (b.dataset.rot === "page") rotatePage();
+    else if (b.dataset.rot === "all") rotateAll();
+    else resetRot();
+    rotMenu.open = false;
+  });
+  document.addEventListener("click", function (ev) {
+    if (rotMenu.open && !rotMenu.contains(ev.target)) rotMenu.open = false;
+  });
+
   function setMode(m) { settings.mode = m; save(); render(); }
   function setFit(f) { settings.fit = f; save(); render(); }
   function toggleDir() { settings.rtl = !settings.rtl; save(); render(); }
@@ -391,6 +455,7 @@
       setFit(order[(order.indexOf(settings.fit) + 1) % order.length]);
     }
     else if (k === "r" || k === "R") { toggleDir(); }
+    else if (k === "t" || k === "T") { if (ev.shiftKey) rotateAll(); else rotatePage(); }
     else if (k === "Enter") { toggleFull(); }
     else if (k === "Escape" && !document.fullscreenElement) { location.href = C.back; }
     else { return; }
@@ -402,6 +467,7 @@
   let clickTimer = null;
   stage.addEventListener("click", function (ev) {
     if (dragged) { dragged = false; return; }
+    if (rotMenu.open) { rotMenu.open = false; return; }
     const x = ev.clientX / window.innerWidth;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(function () {

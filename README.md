@@ -1,3 +1,5 @@
+<p align="center"><img src="src/glossbox/static/logo.svg" alt="Glossbox" width="320"></p>
+
 # Glossbox
 
 A self-hosted, magazine-first library server. Comics and books are supported
@@ -29,14 +31,24 @@ will also handle downloads, to replace Pressarr.
 
 - Understands the folder layout `{Title}/{Year}/{Issue} - {Title} {Release Date}`,
   for example `Wired/2026/03 - Wired 2026-03.pdf` or
-  `Wired/2026/Summer - Wired 2026-06.pdf`. The naming format will be
-  configurable from the admin page later.
+  `Wired/2026/Summer - Wired 2026-06.pdf`. Comic file names give the issue
+  number, volume and year too: `Saga 001 (2012).cbz`,
+  `Saga #12 (of 6) (2019) (Digital).cbz`, `Batman v3 015 (2016).cbr`. The
+  naming format will be configurable from the admin page later.
 - Rescans are quick: unchanged files (same size and modified time) are skipped.
-- Three kinds of scan, from the buttons on Admin → Status, the API or the CLI:
+- **Libraries scan at the same time**, each on its own, so a long comics scan
+  no longer holds up your magazines. The same library never scans twice at
+  once.
+- Scan reports cover the scan **and the whole library**: how many files are
+  unreadable or worth a look overall, and a list of files still unreadable
+  from earlier scans (they aren't re-read until they change, so they wouldn't
+  show up otherwise).
+- Three kinds of scan, for every library at once or one library at a time,
+  from the buttons on Admin → Status, the API or the CLI:
 
   | Scan | What it reads |
   |---|---|
-  | **Scan now** | New and changed files (also runs on start-up and on the schedule) |
+  | **Scan** / **Scan all** | New and changed files (also runs on start-up and on the schedule) |
   | **Retry failed** | Files that failed last time, plus new and changed files. Use it after replacing bad files |
   | **Full rescan** | Every file, as if the index were empty. Slow on a large library |
 
@@ -48,6 +60,11 @@ will also handle downloads, to replace Pressarr.
   are read with The Unarchiver's open-source `lsar`/`unar` tools. Partly
   damaged archives are still indexed, flagged with how many files inside
   failed their checksum.
+- **Online metadata** for comics (Metron, Comic Vine, Grand Comics Database)
+  and magazines (Wikidata, Internet Archive, Google Books): pick a match by
+  hand with **Find metadata**, match a whole series at once, and new files
+  are matched automatically when the match is certain. See
+  [Online metadata](#online-metadata).
 - Covers are stored as small JPEG thumbnails under `config/covers`.
 - Scheduled, consistent backups of the database, with restore from the web
   page or the command line (see [Backups](#backups-and-restore)).
@@ -107,6 +124,11 @@ will also handle downloads, to replace Pressarr.
     screen; Esc back. On touch screens, tap the left or right third to turn
     pages and the middle to show or hide the controls (while zoomed in, a tap
     only shows or hides the controls).
+  - **Rotate:** the ⟳ menu (or `T`) turns the page on screen 90° clockwise;
+    **Rotate all pages** (or `Shift`+`T`) turns every page, for an issue
+    scanned sideways; **Reset rotation** undoes it. The server turns the
+    image, so a rotated page fits the screen properly. Rotations are
+    remembered per issue in your browser.
   - The ← button (and Esc) take you back to where you opened the issue, with
     its pop-up open.
   - Pages are prepared on the server as JPEGs sized to your screen and cached
@@ -115,12 +137,17 @@ will also handle downloads, to replace Pressarr.
   - Mode, fit and direction are remembered in your browser. Reading position
     is not saved yet.
 - **Admin** menu (top right):
-  - **Status** (`/admin`): library counts, a live scan progress bar (files
-    done, percent, time left), last scan results, recently added covers,
-    files that failed to read (with a plain-English reason), and the
-    **Scan now / Retry failed / Full rescan** buttons.
+  - **Status** (`/admin`): library counts, a live progress bar for each
+    library that is scanning (files done, how many needed reading, time left
+    based on recent speed), last scan results, recently added covers, files
+    that failed to read (with a plain-English reason), **Scan all / Retry
+    failed / Full rescan** for every library, and **Scan / Retry failed /
+    Full** buttons on each library's row.
   - **Libraries** (`/admin/libraries`): which browse views each library offers
     and which one opens first.
+  - **Metadata** (`/admin/metadata`): which online sources are set up, per
+    library automatic matching and `.xml` files, the matcher's progress, the
+    review list and recent matches (with Undo).
   - **Logs** and **Backups** pages, and the API docs.
 - When an archive's cover page is damaged, the next pages are tried and the
   item gets a warning instead of an error.
@@ -128,8 +155,11 @@ will also handle downloads, to replace Pressarr.
   and backup file names.
 - Readable log files and per-scan reports, viewable and downloadable from
   the **Logs** page (see [Logs](#logs)).
-- **Never writes to your library.** The scanner opens files read-only, and the
-  example compose file mounts the shares read-only as well.
+- **Never changes your files.** The scanner opens files read-only, and the
+  example compose file mounts the shares read-only. The one exception you can
+  switch on is a `.xml` file *next to* each matched file (see
+  [Online metadata](#online-metadata)); the comic or magazine file itself is
+  never touched.
 - Safety checks:
   - If a library folder is missing, the scan stops and the index is left alone.
   - If a library folder is suddenly empty (for example an unmounted share),
@@ -235,10 +265,99 @@ explanation.
 | `GLOSSBOX_BACKUP_KEEP` | `7` | Number of backups to keep (minimum 1) |
 | `GLOSSBOX_BACKUP_INCLUDE_COVERS` | `false` | Also back up cover thumbnails |
 | `GLOSSBOX_PAGE_CACHE_MB` | `1024` | Disk space for the reader's page cache in `config/cache/pages`; oldest removed first; `0` = off |
+| `GLOSSBOX_METADATA_SOURCES` | all six | Online sources that may be used, comma-separated: `metron`, `comicvine`, `gcd`, `wikidata`, `internetarchive`, `googlebooks` |
+| `GLOSSBOX_METADATA_AUTO` | `true` | Match new files automatically (certain matches only). `false` turns it off everywhere; per library on Admin → Metadata |
+| `GLOSSBOX_METRON_USERNAME` / `GLOSSBOX_METRON_PASSWORD` | *(empty)* | Your free Metron account. Needed for Metron |
+| `GLOSSBOX_COMICVINE_API_KEY` | *(empty)* | Your free Comic Vine API key. Needed for Comic Vine |
+| `GLOSSBOX_GCD_USERNAME` / `GLOSSBOX_GCD_PASSWORD` | *(empty)* | Optional Grand Comics Database login (raises its hourly limit) |
+| `GLOSSBOX_GOOGLE_BOOKS_API_KEY` | *(empty)* | Optional Google Books API key (raises its daily quota) |
 
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
 from the index; managing libraries moves to the admin page in a later step.
+
+## Online metadata
+
+Glossbox can look your issues up on these sites and save the details (title,
+release date, publisher, summary, writers and artists, characters, story arcs
+and more) into its database. They then show in an issue's details and work in
+the sort options and filters.
+
+| Site | For | What you need | Limits Glossbox keeps to |
+|---|---|---|---|
+| [Metron](https://metron.cloud) | comic issues | a free account | 20 requests a minute, 5,000 a day (it stays a little under both) |
+| [Comic Vine](https://comicvine.gamespot.com/api/) | comic issues | a free API key | 200 requests per kind of lookup per hour; non-commercial use only |
+| [Grand Comics Database](https://www.comics.org) | comic issues | nothing; a login raises the limit | an hourly limit; Glossbox sends at most one request every 2 seconds |
+| [Wikidata](https://www.wikidata.org) | magazine and comic **titles** | nothing | one request a second |
+| [Internet Archive](https://archive.org) | magazine issues it has scanned (mostly older ones) | nothing | one request a second |
+| [Google Books](https://books.google.com) | the older magazines it holds | nothing; a key raises the quota | one request a second |
+
+There is no open database that lists every issue of current magazines.
+Wikidata gives title-level facts (publisher, ISSN, country, language,
+website), which go on every issue of that magazine at once; the Internet
+Archive and Google Books only know the issues they hold.
+
+**Setting up:** put the logins and keys in `.env` (see `.env.example`), then
+`docker compose up -d` again. **Admin → Metadata** shows which sources are
+ready and names anything missing. Logins and keys are only read from `.env`:
+they are never shown on a page, never written to the database, logs or scan
+reports, and never put in backups.
+
+**Matching one issue:** open the issue and press **Find metadata**. Check the
+series, issue number and year (they come from the file and its name), pick
+the sites to ask, and press **Search**. Each result shows how well it fits
+(out of 100) and a link to the record on the site; **Use this** saves it. The
+issue's details then show **Online records** with links back to each site (the
+credit Comic Vine and GCD ask for). **Remove** takes the details off again and
+re-reads the file.
+
+**Matching a whole series:** press **Find metadata** at the top of a series or
+folder page (or **Match the whole series** on the Find metadata page), then
+pick the series on a site. For comics, Glossbox fetches that series' issue list
+and matches each of your files by its issue number in the background. For a
+magazine on Wikidata, its details go on every issue straight away.
+
+**Automatic matching:** new files found by a scan are looked up in the
+background (Metron, then Comic Vine, then GCD for comics; Internet Archive,
+then Google Books for magazines). A match is only saved when it is certain:
+name, issue number and year fit, and no other result comes close. Everything
+else goes on the **review list** on Admin → Metadata, with the closest results
+to pick from, or **Skip**. A library's very first scan isn't matched
+automatically, because every file is "new" then; press **Match unmatched
+now** on Admin → Metadata to work through a library on purpose. Because each
+site limits requests, a big library takes a while: each comic needs two
+requests (search, then details), so Metron alone manages about 500 comics an
+hour and about 2,000 a day. The matcher waits on its own when a
+site says to slow down, and pauses while a backup is restored.
+
+**What is kept:** the database is the main store. The details you chose stay
+on top of what the file says, even when a scan re-reads the file later.
+Glossbox never takes the page count from a site (it must match the file).
+
+**`.xml` files next to your files (optional, per library):** switch on
+**Write a .xml file next to each matched file** on Admin → Metadata to have
+Glossbox write the details in the ComicInfo layout (the one most comic apps
+read) beside each matched file: `Saga 001.cbz` → `Saga 001.xml`. This keeps
+the details if the database is ever lost, and Glossbox reads these files when
+it scans. The comic or magazine file itself is not changed. Glossbox never
+overwrites an `.xml` it didn't write, and Remove deletes only its own.
+
+This needs the library mounted **read-write**. In `docker-compose.yml`:
+
+1. In the library's `volumes:` line under the service, remove `:ro`.
+   <sub>e.g. `- comics:/library/comics`</sub>
+2. In that volume's `o:` options, change `ro,file_mode=0444,dir_mode=0555` to
+   `rw,file_mode=0644,dir_mode=0755`.
+   <sub>The NAS user in `.env` must be allowed to write to that share.</sub>
+3. Recreate the volume so Docker uses the new options:
+   `docker compose down && docker volume rm <folder>_comics && docker compose up -d`
+   <sub>`<folder>` is the name of the folder the compose file is in; `docker volume ls` lists the exact name.</sub>
+
+If the folder is still read-only, Admin → Metadata keeps working and the log
+says the `.xml` couldn't be written.
+
+Writing details *into* the comic files (ComicInfo.xml inside the archive) is
+planned for later, once it has been checked with other apps that read them.
 
 ## Logs
 
@@ -315,6 +434,9 @@ user that can write to that share only.
 | GET | `/library/{id}/series?name=&year=` | Titles view: one title's years, or one year's issues |
 | GET | `/library/{id}/folder-art?path=` | A folder's `folder.jpg` (or similar) |
 | GET | `/admin/libraries` | Browse views per library (HTML) |
+| GET | `/admin/metadata?page=` | Online sources, matching settings, review list (HTML) |
+| GET | `/item/{id}/metadata?series=&issue=&year=&source=&go=1` | Find metadata for one issue; searches only with `go=1`. `source` may repeat |
+| GET | `/library/{id}/metadata?series=&year=&source=` | Look up a whole series or magazine title |
 | GET | `/item/{id}` | One issue as a full page (for direct links), with Back to its folder |
 | GET | `/item/{id}/panel` | The issue details for the pop-up (HTML fragment) |
 | GET | `/item/{id}/download` | Download the original file |
@@ -329,16 +451,24 @@ user that can write to that share only.
 | GET | `/backups/download?file=` | Download one backup |
 | GET | `/api/v1/libraries` | Libraries and their browse view settings |
 | PUT | `/api/v1/libraries/{id}/views` | Set views, sort options and filters: JSON `{"enabled": ["folders", "titles"], "default": "folders", "sorts": ["number", "released"], "filters": ["publisher", "year"]}` (`sorts` and `filters` optional) |
+| POST | `/api/v1/items/{id}/metadata` | Apply a record: JSON `{"source": "metron", "source_id": "123"}` |
+| POST | `/api/v1/items/{id}/metadata/remove` | Remove online details: JSON `{"source": "metron"}`, or `{}` for all; the file is re-read |
+| POST | `/api/v1/items/{id}/metadata/skip` | Take an issue off the review list |
+| POST | `/api/v1/libraries/{id}/metadata/series` | Match a series: JSON `{"series": "Saga", "source": "metron", "source_id": "55"}`. Comics are queued; Wikidata titles apply at once |
+| POST | `/api/v1/libraries/{id}/metadata/queue` | Queue every unmatched file in a library for matching |
+| PUT | `/api/v1/libraries/{id}/metadata/settings` | JSON `{"auto": true, "sidecar": false}` |
+| POST | `/api/v1/metadata/queue/clear` | JSON `{"status": "none"}` (or `error`, `skipped`): clear those entries |
+| GET | `/api/v1/metadata` | Sources (ready or what is missing, never the values), queue counts, matcher state |
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |
 | GET | `/healthz` | Health check (used by the Docker `HEALTHCHECK`) |
-| GET | `/api/v1/stats` | Item counts per library, the last scan of each, and progress of a running scan |
+| GET | `/api/v1/stats` | Item counts per library, the last scan of each, and progress of each running scan (`progress` is a list) |
 | GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |
 | GET | `/api/v1/items/{id}/cover` | Cover thumbnail (JPEG) |
 | GET | `/api/v1/items/{id}/pages` | Number of pages |
-| GET | `/api/v1/items/{id}/pages/{n}?w=` | Page `n` (from 1) as a JPEG about `w` pixels wide. `422` if the page is damaged |
-| POST | `/api/v1/scan?library=&mode=` | Start a scan in the background. `mode`: `normal` (default), `retry-failed` or `full`. `409` if one is running |
+| GET | `/api/v1/items/{id}/pages/{n}?w=&rot=` | Page `n` (from 1) as a JPEG about `w` pixels wide, turned clockwise by `rot` (`0`, `90`, `180`, `270`). `422` if the page is damaged |
+| POST | `/api/v1/scan?library=&mode=` | Start scans in the background: every library at once, or just `library` (by name). `mode`: `normal` (default), `retry-failed` or `full`. Libraries already scanning are skipped; `409` if none could start, `404` for an unknown library |
 
 Interactive API docs: `http://<host>:8080/docs`
 
@@ -361,7 +491,9 @@ Inside the container (`docker compose exec glossbox glossbox <command>`):
 2. **Web UI and reader** ← *this release*; next: login (admin and user roles),
    per-user library access, saved reading position
 3. OPDS catalogue for Panels: browse by library, title and year, covers, downloads
-4. Metadata editing, written into the files (ComicInfo.xml, PDF XMP, EPUB OPF)
+4. Metadata: online lookup into the database and optional `.xml` files (done);
+   next: editing by hand, and writing into the files themselves
+   (ComicInfo.xml inside archives, PDF XMP, EPUB OPF)
 5. Configurable naming and an organiser (rename and move files to the layout)
 6. Downloads (Pressarr replacement)
 7. Finer access control (by tag or title)

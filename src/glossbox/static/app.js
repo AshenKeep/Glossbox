@@ -150,3 +150,37 @@
   const start = new URL(location.href).searchParams.get("item");
   if (start && document.querySelector(".grid")) show(start);
 })();
+
+// Buttons that send a small JSON POST: data-post (URL), data-body (JSON),
+// data-then ("reload" or a URL to go to), data-confirm (question to ask first).
+document.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-post]');
+  if (!btn) return;
+  ev.preventDefault();
+  if (btn.dataset.confirm && !window.confirm(btn.dataset.confirm)) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Working…';
+  try {
+    const r = await fetch(btn.dataset.post, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: btn.dataset.body || '{}',
+    });
+    if (!r.ok) {
+      let msg = await r.text();
+      try { msg = JSON.parse(msg).detail || msg; } catch (_) { /* plain text */ }
+      throw new Error(msg);
+    }
+    const then = btn.dataset.then || 'reload';
+    if (then === 'reload') window.location.reload();
+    else window.location.href = then;
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = label;
+    const note = document.createElement('div');
+    note.className = 'alert bad';
+    note.textContent = 'Didn’t work: ' + err.message;
+    btn.closest('.cand, .card, tr, .toolbar, .actions')?.after(note);
+  }
+});

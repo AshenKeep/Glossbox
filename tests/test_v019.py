@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from glossbox import browse, db
+from glossbox import scanner as scanner_mod
 from glossbox.app import create_app
 from glossbox.config import LibrarySpec, Settings
 from glossbox.scanner import Scanner
@@ -161,7 +162,7 @@ def test_comicinfo_lists_and_fields_are_stored(libs: Settings):
         "SELECT imprint, age_rating, language, book_format, meta_version FROM items WHERE id = ?",
         thanos,
     )[0]
-    assert row == ("Max", "Teen", "en", "Series", 2)
+    assert row == ("Max", "Teen", "en", "Series", scanner_mod.META_VERSION)
 
 
 def test_pdf_author_and_keywords(libs: Settings):
