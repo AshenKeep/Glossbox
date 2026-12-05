@@ -8,7 +8,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 from PIL import Image
 
-from glossbox.formats.base import FormatError, ItemMeta, clean
+from glossbox.formats.base import FormatError, ItemMeta, clean, split_list
 
 # PDFium is not thread-safe, and the scanner and the web reader can both use
 # it at once. Every PDFium call in Glossbox holds this lock.
@@ -47,12 +47,20 @@ def _read_pdf(path: Path, cover_width: int) -> ItemMeta:
         finally:
             page.close()
 
+        extra: dict[str, list[str]] = {}
+        authors = split_list(info.get("Author"), ";")
+        if authors:
+            extra["writer"] = authors
+        keywords = split_list(info.get("Keywords"), ",;")
+        if keywords:
+            extra["tag"] = keywords
         return ItemMeta(
             title=title,
             summary=clean(info.get("Subject")),
             page_count=page_count,
+            extra=extra,
             cover=cover,
-            source="pdf-info" if title else None,
+            source="pdf-info" if title or extra else None,
         )
     finally:
         doc.close()

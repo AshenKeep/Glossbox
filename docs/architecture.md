@@ -106,6 +106,29 @@ The `meta_source` column records where an item's metadata came from
   closes it and the link reopens it. The full `/item/<id>` page remains for
   direct links.
 
+## Metadata
+
+- Single values live on `items` (title, series, issue, volume, year, month,
+  release date, publisher, imprint, age rating, language, format...).
+- Lists live in `item_meta (item_id, field, value)`: writer, penciller,
+  inker, colorist, letterer, cover_artist, editor, genre, tag, story_arc,
+  character, team, location. ComicInfo fills all of them; a PDF's Author
+  becomes `writer` and its Keywords become `tag`.
+- `items.meta_version` records which version of the scanner indexed a file.
+  When the scanner learns to store more (version 2 added the fields above), a
+  normal scan re-reads, once, the files whose metadata came from inside them
+  (ComicInfo or PDF info). Files named only by their path aren't re-read,
+  because they have nothing more to give.
+
+## Filters and per-library choices
+
+- Filters are query parameters (`f_publisher=Marvel`) turned into SQL
+  `WHERE` clauses; list fields use `EXISTS` on `item_meta`. Matching ignores
+  letter case. Filters only apply if the library offers them.
+- The values (and counts) shown in each filter cover the whole library.
+- Per-library views, sort options and filters are one JSON value in
+  `settings` (`library.<id>.views`), so backups include them.
+
 ## The web reader
 
 - The browser asks for one page at a time:

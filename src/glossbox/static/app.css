@@ -321,3 +321,40 @@ html.modal-open { overflow: hidden; }
   .modal-box { border-radius: 0; height: 100%; }
   .modal-body .big-cover { max-width: 55%; max-height: 42vh; object-fit: contain; display: block; margin: 0 auto; }
 }
+
+/* ---- filters ---- */
+.browse-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; margin-bottom: 1rem; }
+.browse-tools .toolbar { margin: 0; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; flex: 1 1 auto; }
+.browse-tools:has(.filters[open]) .filter-bar { flex-basis: 100%; }
+.filters[open] { flex-basis: 100%; }
+.filters summary { display: inline-block;
+  cursor: pointer; list-style: none; padding: .4rem .8rem; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--surface); font-weight: 500;
+}
+.filters summary::-webkit-details-marker { display: none; }
+.filters[open] summary { border-color: var(--primary); color: var(--primary); }
+.filter-form {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .6rem .9rem;
+  margin-top: .6rem; padding: .9rem; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface);
+}
+.filter-form .field { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; }
+.filter-form .field span { color: var(--muted); }
+.filter-form select, .filter-form input { width: 100%; }
+.filter-actions { display: flex; align-items: flex-end; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip {
+  display: inline-flex; gap: .3rem; align-items: center; padding: .3rem .65rem; border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--text);
+  text-decoration: none; font-size: .85rem; border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.chip:hover { border-color: var(--primary); }
+.chip.clear { background: transparent; color: var(--muted); }
+.meta-link { color: var(--primary); text-decoration: none; }
+.meta-link:hover { text-decoration: underline; }
+
+/* ---- admin: sort options and filters ---- */
+.settings-more { border-top: 1px solid var(--border); }
+.settings-more summary { cursor: pointer; padding: .75rem 1.15rem; font-weight: 600; }
+.settings-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 0 1rem; }

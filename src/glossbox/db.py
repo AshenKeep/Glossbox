@@ -94,6 +94,25 @@ MIGRATIONS: list[str] = [
     ALTER TABLE items ADD COLUMN warning TEXT;
     ALTER TABLE scan_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal';
     """,
+    # v3: more metadata. Single values as columns; lists (creators, genres,
+    # tags, story arcs, characters...) in item_meta. meta_version lets a normal
+    # scan re-read files that carry embedded metadata once, to fill these in.
+    """
+    ALTER TABLE items ADD COLUMN imprint TEXT;
+    ALTER TABLE items ADD COLUMN age_rating TEXT;
+    ALTER TABLE items ADD COLUMN language TEXT;
+    ALTER TABLE items ADD COLUMN book_format TEXT;
+    ALTER TABLE items ADD COLUMN meta_version INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE item_meta (
+        item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        field    TEXT NOT NULL,
+        value    TEXT NOT NULL,
+        PRIMARY KEY (item_id, field, value)
+    );
+    CREATE INDEX item_meta_lookup ON item_meta (field, value);
+    CREATE INDEX items_publisher ON items (library_id, publisher);
+    CREATE INDEX items_year ON items (library_id, year);
+    """,
 ]
 
 

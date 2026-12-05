@@ -77,6 +77,20 @@ class ScanResult:
         return bool(self.added or self.updated or self.removed or self.errors or self.warnings)
 
 
+# Bump when the scanner starts storing new metadata. A normal scan re-reads,
+# once, files whose metadata came from inside the file (ComicInfo or PDF info)
+# and were indexed by an older version, so the new fields get filled in.
+META_VERSION = 2
+EMBEDDED_ONLY = ("imprint", "age_rating", "language", "book_format")
+
+
+def needs_refresh(existing: sqlite3.Row) -> bool:
+    source = existing["meta_source"] or ""
+    return (existing["meta_version"] or 1) < META_VERSION and (
+        "comicinfo" in source or "pdf-info" in source
+    )
+
+
 def merge_meta(embedded: ItemMeta, hints: ItemMeta) -> dict[str, object]:
     """Combine metadata from inside the file with hints from the folder layout.
 
@@ -98,6 +112,8 @@ def merge_meta(embedded: ItemMeta, hints: ItemMeta) -> dict[str, object]:
         sources.append(embedded.source)
     if any(getattr(hints, f) for f in META_FIELDS):
         sources.append("path")
+    for name in EMBEDDED_ONLY:
+        merged[name] = getattr(embedded, name)
     merged["meta_source"] = "+".join(sources) or None
     return merged
 
@@ -252,7 +268,8 @@ class Scanner:
         known = {
             row["rel_path"]: row
             for row in conn.execute(
-                "SELECT id, rel_path, size, mtime, cover_file, error FROM items "
+                "SELECT id, rel_path, size, mtime, cover_file, error, meta_source, meta_version "
+                "FROM items "
                 "WHERE library_id = ?",
                 (lib["id"],),
             )
@@ -292,7 +309,7 @@ class Scanner:
                 and existing["size"] == stat.st_size
                 and abs(existing["mtime"] - stat.st_mtime) < 0.001
             )
-            if unchanged and mode == "normal":
+            if unchanged and mode == "normal" and not needs_refresh(existing):
                 result.unchanged += 1
                 continue
             if unchanged and mode == "retry-failed" and not existing["error"]:
@@ -371,6 +388,7 @@ class Scanner:
             "mtime": stat.st_mtime,
             "error": error,
             "warning": embedded.warning,
+            "meta_version": META_VERSION,
             "scanned_at": _now(),
         }
         columns = list(values)
@@ -397,6 +415,11 @@ class Scanner:
         elif existing is not None:
             delete_cover(self.settings.covers_dir, existing["cover_file"])
         conn.execute("UPDATE items SET cover_file = ? WHERE id = ?", (cover_file, item_id))
+        conn.execute("DELETE FROM item_meta WHERE item_id = ?", (item_id,))
+        conn.executemany(
+            "INSERT OR IGNORE INTO item_meta (item_id, field, value) VALUES (?, ?, ?)",
+            [(item_id, name, v) for name, values in embedded.extra.items() for v in values],
+        )
 
         if embedded.warning and not error:
             result.warnings.append((rel, embedded.warning))

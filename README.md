@@ -54,7 +54,7 @@ will also handle downloads, to replace Pressarr.
 - **Web interface** (light and dark, works on phones):
   - A **library switcher** in the top bar. Glossbox goes back to the library
     and view you used last.
-  - Four ways to browse, chosen per library under **Admin → Libraries**;
+  - Six ways to browse, chosen per library under **Admin → Libraries**;
     readers switch between them with tabs:
 
     | View | What you see |
@@ -62,13 +62,28 @@ will also handle downloads, to replace Pressarr.
     | **Folders** (default) | The folders exactly as they are laid out on your drive, for example Time → 2020 → each issue |
     | **Titles** | Issues grouped by the title stored inside each file, then by year. Issues saved in the wrong folder still show up under the right title |
     | **Series folders** | Every folder that holds issues becomes its own series, however deep it sits. A year folder shows on its own, for example “2020” |
+    | **Publishers** | Pick a publisher, then one of its titles, then a year |
+    | **Years** | Pick a year to see everything released that year |
     | **All issues** | Every issue in the library in one big grid |
 
   - **Sorting:** lists of issues go by issue number when the files have
     numbers that don't repeat (most comics), otherwise by release date, oldest
     first. Grids of titles, folders or years go by release date, newest
-    first. The **Sort** dropdown changes it, and your choice is remembered in
-    your browser for that library, view and kind of page.
+    first. The **Sort** dropdown also offers volume then issue number, the
+    title stored in the file, file or folder name, publisher, page count and
+    recently added. Your choice is remembered in your browser for that
+    library, view and kind of page.
+  - **Filters:** narrow any view by publisher, year, genre, tag, story arc,
+    character, writer, artist (penciller, inker, colourist or cover artist)
+    or status (reads fine / worth a look / unreadable). Active filters show
+    as chips you can remove, and stay on while you move between folders,
+    views and pages. A filter only appears when the library has values for
+    it. Clicking a writer, character, publisher and so on in an issue's
+    details shows everything with that value.
+  - Admins choose per library which views, sort options and filters are
+    offered (**Admin → Libraries → Sort options and filters**). Magazine
+    libraries start with publisher, year, tag, writer and status filters;
+    comic libraries with all of them.
   - Folders use `folder.jpg` / `cover.jpg` / `poster.jpg` (or `.png`) as their
     cover if present, otherwise the newest issue's cover.
   - **Clicking an issue opens its details in a pop-up** over the grid: cover,
@@ -296,7 +311,7 @@ user that can write to that share only.
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/` | Opens the library you used last (or the first; `/admin` if there are none) |
-| GET | `/library/{id}?view=&path=&q=&sort=&page=` | Browse a library. `view`: `folders`, `titles`, `series`, `issues`. `path`: folder inside the library. `sort`: `number`, `released-asc`, `released`, `name`, `name-desc`, `recent` |
+| GET | `/library/{id}?view=&path=&q=&sort=&page=&f_*=` | Browse a library. `view`: `folders`, `titles`, `series`, `publishers`, `years`, `issues`. `path`: folder inside the library. `sort`: `number`, `volume`, `released-asc`, `released`, `title`, `name`, `name-desc`, `publisher`, `pages`, `recent`. Filters: `f_publisher` (`-` = none), `f_year` (`0` = unknown), `f_genre`, `f_tag`, `f_story_arc`, `f_character`, `f_writer`, `f_artist`, `f_status` (`ok`, `check`, `unreadable`) |
 | GET | `/library/{id}/series?name=&year=` | Titles view: one title's years, or one year's issues |
 | GET | `/library/{id}/folder-art?path=` | A folder's `folder.jpg` (or similar) |
 | GET | `/admin/libraries` | Browse views per library (HTML) |
@@ -313,7 +328,7 @@ user that can write to that share only.
 | GET | `/backups/restore?file=` | Restore page for one backup, with confirmation (HTML) |
 | GET | `/backups/download?file=` | Download one backup |
 | GET | `/api/v1/libraries` | Libraries and their browse view settings |
-| PUT | `/api/v1/libraries/{id}/views` | Set views: JSON `{"enabled": ["folders", "titles"], "default": "folders"}` |
+| PUT | `/api/v1/libraries/{id}/views` | Set views, sort options and filters: JSON `{"enabled": ["folders", "titles"], "default": "folders", "sorts": ["number", "released"], "filters": ["publisher", "year"]}` (`sorts` and `filters` optional) |
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |

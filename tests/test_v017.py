@@ -93,10 +93,11 @@ def test_titles_view_groups_by_title_then_year(two_libs: Settings):
         assert "1985" in years and "1986" in years and "2 years" in years
         issues = client.get(f"/library/{mags}/series", params={"name": "Time", "year": 1986}).text
         assert "January 1986" in issues and "February 1986" in issues
-        assert "1985" not in issues.split("page-header", 1)[1].split("crumbs")[0]
+        grid = issues.split("<div class=grid>", 1)[1]
+        assert "1985" not in grid
 
 
-def test_series_folders_view_like_komga(two_libs: Settings):
+def test_series_folders_view(two_libs: Settings):
     mags = _lib_id(two_libs, "Magazines")
     with TestClient(create_app(two_libs)) as client:
         grid = client.get(f"/library/{mags}", params={"view": "series"}).text
@@ -152,10 +153,8 @@ def test_admin_view_settings(two_libs: Settings):
             f"/api/v1/libraries/{mags}/views",
             json={"enabled": ["titles", "issues"], "default": "issues"},
         )
-        assert r.status_code == 200 and r.json() == {
-            "enabled": ["titles", "issues"],
-            "default": "issues",
-        }
+        assert r.status_code == 200
+        assert r.json()["enabled"] == ["titles", "issues"] and r.json()["default"] == "issues"
         page = client.get(f"/library/{mags}", params={"view": "folders"}).text  # turned off
         assert "5 issues" in page  # falls back to the default (All issues)
         assert ">Folders<" not in page
@@ -202,7 +201,9 @@ def test_view_config_defaults_and_resolve(tmp_path: Path):
     conn = db.connect(tmp_path / "x.db")
     db.migrate(conn)
     config = browse.view_config(conn, 1)
-    assert config == {"enabled": list(browse.VIEWS), "default": "folders"}
+    assert config["enabled"] == list(browse.VIEWS) and config["default"] == "folders"
+    assert config["sorts"] == list(browse.ALL_SORTS)
+    assert config["filters"] == list(browse.FILTERS)  # comic library default
     assert browse.resolve_view(config, "bogus", "titles") == "titles"
     assert browse.resolve_view(config, None, None) == "folders"
     conn.close()

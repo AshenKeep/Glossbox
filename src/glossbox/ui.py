@@ -20,7 +20,32 @@ def _size(n: int | None) -> str:
 # ---- item details -------------------------------------------------------------
 
 
-def _details(item: dict, lib: dict, crumbs_list: list[tuple[str, str]], back_url: str) -> str:
+# Extra metadata shown on the issue, and the filter each one links to.
+META_ROWS = (
+    ("writer", "Writer", "writer"),
+    ("penciller", "Penciller", "artist"),
+    ("inker", "Inker", "artist"),
+    ("colorist", "Colourist", "artist"),
+    ("letterer", "Letterer", None),
+    ("cover_artist", "Cover artist", "artist"),
+    ("editor", "Editor", None),
+    ("genre", "Genre", "genre"),
+    ("tag", "Tags", "tag"),
+    ("story_arc", "Story arc", "story_arc"),
+    ("character", "Characters", "character"),
+    ("team", "Teams", None),
+    ("location", "Locations", None),
+)
+
+
+def _details(
+    item: dict,
+    lib: dict,
+    crumbs_list: list[tuple[str, str]],
+    back_url: str,
+    meta: dict[str, list[str]] | None = None,
+    filters: list[str] | None = None,
+) -> str:
     """Cover, title, alerts, actions and properties, shared by the page and the pop-up."""
     series = item.get("series")
     crumbs = " / ".join(f"<a href='{e(href)}'>{e(label)}</a>" for label, href in crumbs_list)
@@ -37,18 +62,56 @@ def _details(item: dict, lib: dict, crumbs_list: list[tuple[str, str]], back_url
     if item.get("warning"):
         alerts += f"<div class='alert warn'><b>Worth a look:</b> {e(item['warning'])}</div>"
 
+    meta = meta or {}
+    offered = set(filters or [])
+    lib_url = f"/library/{int(lib['id'])}?"
+
     def prop(label: str, value: object) -> str:
         return f"<dt>{label}</dt><dd>{e(value)}</dd>" if value not in (None, "") else ""
+
+    def linked(label: str, values: list[str], filt: str | None) -> str:
+        if not values:
+            return ""
+        if filt and filt in offered:
+            parts = [
+                f"<a class=meta-link href='{e(lib_url + urlencode({f'f_{filt}': v}))}' "
+                f"title='Show everything with this {e(label.lower())}'>{e(v)}</a>"
+                for v in values
+            ]
+        else:
+            parts = [e(v) for v in values]
+        return f"<dt>{label}</dt><dd>{', '.join(parts)}</dd>"
+
+    year = item.get("year")
+    released = item.get("release_date") or year
+    released_html = ""
+    if released:
+        if year and "year" in offered:
+            released_html = (
+                f"<dt>Released</dt><dd><a class=meta-link href='{e(lib_url + urlencode({'f_year': year}))}'"
+                f" title='Everything released in {year}'>{e(released)}</a></dd>"
+            )
+        else:
+            released_html = prop("Released", released)
+    publisher = item.get("publisher")
+    extra_rows = "".join(
+        linked(label, meta.get(field, []), filt) for field, label, filt in META_ROWS
+    )
 
     props = "".join(
         [
             prop("Series", series),
             prop("Issue", item.get("issue")),
             prop("Volume", item.get("volume")),
-            prop("Released", item.get("release_date") or item.get("year")),
-            prop("Publisher", item.get("publisher")),
+            released_html,
+            linked("Publisher", [publisher] if publisher else [], "publisher"),
+            prop("Imprint", item.get("imprint")),
+            extra_rows,
+            prop("Format", item.get("book_format")),
+            prop("Age rating", item.get("age_rating")),
+            prop("Language", item.get("language")),
             prop("Pages", item.get("page_count")),
-            prop("Format", (item.get("format") or "").upper()),
+            prop("File type", (item.get("format") or "").upper()),
             prop("Size", _size(item.get("size"))),
             prop("File", item["rel_path"]),
             prop("Added", local(item.get("added_at"))),
@@ -88,14 +151,26 @@ def _details(item: dict, lib: dict, crumbs_list: list[tuple[str, str]], back_url
 """
 
 
-def item_page(item: dict, lib: dict, crumbs_list: list[tuple[str, str]]) -> str:
+def item_page(
+    item: dict,
+    lib: dict,
+    crumbs_list: list[tuple[str, str]],
+    meta: dict[str, list[str]] | None = None,
+    filters: list[str] | None = None,
+) -> str:
     """The full page for an issue (direct links). Back goes to its folder."""
     folder_url = crumbs_list[-1][1]
     back = f"<a class=btn href='{e(folder_url)}'>&larr; Back to {e(crumbs_list[-1][0])}</a>"
-    details = _details(item, lib, crumbs_list, f"/item/{int(item['id'])}")
+    details = _details(item, lib, crumbs_list, f"/item/{int(item['id'])}", meta, filters)
     return f"<div class=toolbar>{back}</div>{details}"
 
 
-def item_panel(item: dict, lib: dict, crumbs_list: list[tuple[str, str]]) -> str:
+def item_panel(
+    item: dict,
+    lib: dict,
+    crumbs_list: list[tuple[str, str]],
+    meta: dict[str, list[str]] | None = None,
+    filters: list[str] | None = None,
+) -> str:
     """The issue details for the pop-up. The page fills in the Read button's way back."""
-    return _details(item, lib, crumbs_list, crumbs_list[-1][1])
+    return _details(item, lib, crumbs_list, crumbs_list[-1][1], meta, filters)

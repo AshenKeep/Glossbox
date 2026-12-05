@@ -5,6 +5,7 @@
  * opens the same pop-up, and the browser's Back button closes it.
  * Close with the X, Esc, or a click outside. ← and → step through the issues
  * on the page. The Read button brings you back here with the pop-up open.
+ * Also keeps unused filters out of the address when the filter form is sent.
  */
 (function () {
   "use strict";
@@ -132,6 +133,18 @@
     const id = new URL(location.href).searchParams.get("item");
     pushed = false;
     if (id) show(id); else hide();
+  });
+
+  // Filters: leave unused ones out of the address instead of sending f_x=.
+  document.addEventListener("submit", function (ev) {
+    const form = ev.target.closest(".filter-form");
+    if (!form) return;
+    form.querySelectorAll("select, input").forEach(function (el) {
+      if (el.name && !el.value) el.disabled = true;
+    });
+  });
+  window.addEventListener("pageshow", function () {
+    document.querySelectorAll(".filter-form [disabled]").forEach(function (el) { el.disabled = false; });
   });
 
   const start = new URL(location.href).searchParams.get("item");

@@ -58,6 +58,8 @@ MEDIA_TYPES = {
 class ViewSettings(BaseModel):
     enabled: list[str]
     default: str
+    sorts: list[str] | None = None
+    filters: list[str] | None = None
 
 
 # Folder art files, checked in this order (the usual media-server names).
@@ -290,11 +292,36 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         return response
 
     def lib_config(lib_id: int) -> dict:
+        lib = get_library(lib_id)
         c = db.connect(settings.db_path)
         try:
-            return browse.view_config(c, lib_id)
+            return browse.view_config(c, lib_id, lib["kind"])
         finally:
             c.close()
+
+    def make_page(
+        request: Request,
+        lib: dict,
+        config: dict,
+        view: str,
+        sort: str | None,
+        page: int,
+        q: str,
+        conn,
+    ) -> browse.Page:
+        filters = browse.read_filters(dict(request.query_params), config["filters"])
+        options = browse.filter_options(conn, lib["id"], config["filters"])
+        return browse.Page(
+            lib,
+            config,
+            view,
+            sort,
+            page,
+            q,
+            remembered_sorts(request, lib["id"], view),
+            filters,
+            options,
+        )
 
     @app.get("/", include_in_schema=False)
     def index(request: Request) -> RedirectResponse:
@@ -319,9 +346,6 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         lib = get_library(library_id)
         config = lib_config(library_id)
         chosen = browse.resolve_view(config, view, request.cookies.get(view_cookie(library_id)))
-        pg = browse.Page(
-            lib, config, chosen, sort, page, q, remembered_sorts(request, library_id, chosen)
-        )
 
         def art_url(rel_dir: str) -> str | None:
             if folder_art(lib, rel_dir) is None:
@@ -330,12 +354,17 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
         c = db.connect(settings.db_path)
         try:
+            pg = make_page(request, lib, config, chosen, sort, page, q, c)
             if chosen == "folders":
                 body = browse.folders_page(c, pg, path or "", art_url)
             elif chosen == "series":
                 body = browse.series_folders_page(c, pg, None if path is None else path)
             elif chosen == "titles":
                 body = browse.titles_page(c, pg)
+            elif chosen == "publishers":
+                body = browse.publishers_page(c, pg)
+            elif chosen == "years":
+                body = browse.years_page(c, pg)
             else:
                 body = browse.issues_page(c, pg)
         finally:
@@ -365,11 +394,9 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     ) -> Response:
         lib = get_library(library_id)
         config = lib_config(library_id)
-        pg = browse.Page(
-            lib, config, "titles", sort, page, "", remembered_sorts(request, library_id, "titles")
-        )
         c = db.connect(settings.db_path)
         try:
+            pg = make_page(request, lib, config, "titles", sort, page, "", c)
             body = browse.title_page(c, pg, name, year)
         finally:
             c.close()
@@ -385,7 +412,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         config = lib_config(lib["id"])
         view = browse.resolve_view(config, None, request.cookies.get(view_cookie(lib["id"])))
         crumbs = browse.item_crumbs(item, lib, view)
-        return HTMLResponse(ui.item_panel(item, lib, crumbs))
+        return HTMLResponse(ui.item_panel(item, lib, crumbs, item_meta(item_id), config["filters"]))
 
     @app.get("/item/{item_id}", response_class=HTMLResponse, include_in_schema=False)
     def item_view(request: Request, item_id: int) -> Response:
@@ -395,9 +422,15 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         view = browse.resolve_view(config, None, request.cookies.get(view_cookie(lib["id"])))
         crumbs = browse.item_crumbs(item, lib, view)
         title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
-        return remember(
-            wrap(title, ui.item_page(item, lib, crumbs), current_library=lib), lib["id"]
-        )
+        body = ui.item_page(item, lib, crumbs, item_meta(item_id), config["filters"])
+        return remember(wrap(title, body, current_library=lib), lib["id"])
+
+    def item_meta(item_id: int) -> dict[str, list[str]]:
+        c = db.connect(settings.db_path)
+        try:
+            return browse.item_meta(c, item_id)
+        finally:
+            c.close()
 
     # -- admin: library settings ---------------------------------------------
 
@@ -405,7 +438,16 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     def libraries_admin() -> HTMLResponse:
         libs = query("SELECT * FROM libraries ORDER BY name")
         configs = {int(lib["id"]): lib_config(lib["id"]) for lib in libs}
-        return wrap("Libraries", librarypages.render(libs, configs), active="/admin/libraries")
+        c = db.connect(settings.db_path)
+        try:
+            available = {
+                int(lib["id"]): set(browse.filter_options(c, lib["id"], list(browse.FILTERS)))
+                for lib in libs
+            }
+        finally:
+            c.close()
+        body = librarypages.render(libs, configs, available)
+        return wrap("Libraries", body, active="/admin/libraries")
 
     @app.get("/api/v1/libraries")
     def list_libraries() -> list[dict]:
@@ -414,11 +456,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     @app.put("/api/v1/libraries/{library_id}/views")
     def set_views(library_id: int, body: ViewSettings) -> dict:
-        get_library(library_id)
+        lib = get_library(library_id)
         c = db.connect(settings.db_path)
         try:
-            browse.save_view_config(c, library_id, body.enabled, body.default)
-            return browse.view_config(c, library_id)
+            return browse.save_view_config(
+                c, library_id, body.enabled, body.default, body.sorts, body.filters, lib["kind"]
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         finally:

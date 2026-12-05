@@ -4,6 +4,41 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.9] - 2026-12-05
+
+### Added
+- **More metadata from comics:** writer, penciller, inker, colourist,
+  letterer, cover artist, editor, genre, tags, story arc, characters, teams,
+  locations, imprint, age rating, language and format (TPB, one-shot...) are
+  now read from ComicInfo. From PDFs, the author and keywords are read as
+  writer and tags. They show in the issue details.
+- **Filters** on every view: publisher, year, genre, tag, story arc,
+  character, writer, artist and status (reads fine / worth a look /
+  unreadable). Active filters show as chips with ✕, and stay on while you
+  browse folders, switch views and change pages. A filter only shows when
+  the library has values for it.
+- In the issue details, publishers, release years, writers, artists,
+  genres, tags, story arcs and characters are links that show everything
+  with that value.
+- **Publishers** view (publisher → titles → years → issues) and **Years**
+  view (year → everything released that year).
+- **More sort options:** volume then issue number, the title stored in the
+  file, publisher, and page count.
+- **Admin → Libraries → Sort options and filters:** choose per library which
+  sort options and filters readers get. Magazine libraries start with
+  publisher, year, tag, writer and status filters; comic libraries with all.
+  Filters with no values yet are marked.
+
+### Changed
+- Database version 3. On the first normal scan after upgrading, files whose
+  metadata comes from inside them (ComicInfo or PDF info) are read again
+  once to pick up the new fields, so that scan takes longer than usual.
+  Files with no embedded metadata are skipped.
+- "Issue number" is only the default when numbers don't repeat. Two #1
+  issues from different volumes now fall back to release date.
+- In the issue details, "Format" is now "File type", and "Format" holds the
+  ComicInfo format (TPB, one-shot...).
+
 ## [0.1.8] - 2026-12-05
 
 ### Added
