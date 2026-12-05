@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlencode
+
 from glossbox.layout import ICONS, e
 from glossbox.timefmt import local
 
@@ -18,10 +20,11 @@ def _size(n: int | None) -> str:
 # ---- item details -------------------------------------------------------------
 
 
-def item_page(item: dict, lib: dict, crumbs_list: list[tuple[str, str]]) -> str:
+def _details(item: dict, lib: dict, crumbs_list: list[tuple[str, str]], back_url: str) -> str:
+    """Cover, title, alerts, actions and properties, shared by the page and the pop-up."""
     series = item.get("series")
-    crumbs = " / ".join(f"<a href='{e(href)}'>{e(label)}</a>" for label, href in crumbs_list) + " /"
-    title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
+    crumbs = " / ".join(f"<a href='{e(href)}'>{e(label)}</a>" for label, href in crumbs_list)
+    title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
 
     alerts = ""
     if item.get("error"):
@@ -53,31 +56,46 @@ def item_page(item: dict, lib: dict, crumbs_list: list[tuple[str, str]]) -> str:
             prop("Metadata from", item.get("meta_source")),
         ]
     )
+    item_id = int(item["id"])
     can_read = not item.get("error") and (item.get("page_count") or 0) > 0
+    read_href = f"/read/{item_id}?" + urlencode({"back": back_url})
     read_btn = (
-        f"<a class='btn primary lg' href='/read/{int(item['id'])}'>{ICONS['read']} Read</a>"
+        f"<a class='btn primary lg read-btn' href='{e(read_href)}'>{ICONS['read']} Read</a>"
         if can_read
         else "<button class='btn lg' disabled>Can't be read</button>"
     )
     cover = (
-        f"<img class=big-cover src='/api/v1/items/{int(item['id'])}/cover' alt=''>"
+        f"<img class=big-cover src='/api/v1/items/{item_id}/cover' alt=''>"
         if item.get("cover_file")
         else "<div class='big-cover' style='display:grid;place-items:center'>"
         "<span class=muted>No cover</span></div>"
     )
     summary = f"<p>{e(item['summary'])}</p>" if item.get("summary") else ""
     return f"""
-  <div class=crumbs>{crumbs}</div>
   <div class=detail>
     <div>{cover}</div>
     <div class=stack>
-      <div><div class=pretitle>{e(lib["name"])}</div><h1 class=page-title>{e(title)}</h1></div>
+      <div><div class=crumbs>{crumbs}</div>
+        <h1 class=page-title>{e(title)}</h1></div>
       {alerts}
       <div class=actions>{read_btn}
-        <a class='btn lg' href='/item/{int(item["id"])}/download'>{ICONS["download"]} Download</a>
+        <a class='btn lg' href='/item/{item_id}/download'>{ICONS["download"]} Download</a>
       </div>
       {summary}
       <div class=card><div class=card-body><dl class=props>{props}</dl></div></div>
     </div>
   </div>
 """
+
+
+def item_page(item: dict, lib: dict, crumbs_list: list[tuple[str, str]]) -> str:
+    """The full page for an issue (direct links). Back goes to its folder."""
+    folder_url = crumbs_list[-1][1]
+    back = f"<a class=btn href='{e(folder_url)}'>&larr; Back to {e(crumbs_list[-1][0])}</a>"
+    details = _details(item, lib, crumbs_list, f"/item/{int(item['id'])}")
+    return f"<div class=toolbar>{back}</div>{details}"
+
+
+def item_panel(item: dict, lib: dict, crumbs_list: list[tuple[str, str]]) -> str:
+    """The issue details for the pop-up. The page fills in the Read button's way back."""
+    return _details(item, lib, crumbs_list, crumbs_list[-1][1])

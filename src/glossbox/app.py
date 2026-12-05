@@ -60,7 +60,7 @@ class ViewSettings(BaseModel):
     default: str
 
 
-# Folder art files, checked in this order (Ubooquity, Kodi and Plex conventions).
+# Folder art files, checked in this order (the usual media-server names).
 FOLDER_ART = ("folder.jpg", "folder.png", "cover.jpg", "cover.png", "poster.jpg", "poster.png")
 FOLDER_ART_TTL = 600  # seconds to remember whether a folder has art
 LIB_COOKIE = "glossbox_library"
@@ -270,6 +270,25 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             response.set_cookie(view_cookie(lib_id), view, max_age=COOKIE_AGE, samesite="lax")
         return response
 
+    def sort_cookie(lib_id: int, view: str, level: str) -> str:
+        return f"glossbox_sort_{int(lib_id)}_{view}_{level}"
+
+    def remembered_sorts(request: Request, lib_id: int, view: str) -> dict[str, str]:
+        out = {}
+        for level in browse.LEVELS:
+            value = request.cookies.get(sort_cookie(lib_id, view, level))
+            if value:
+                out[level] = value
+        return out
+
+    def remember_sort(response: Response, pg: browse.Page) -> Response:
+        if pg.chosen and pg.chosen[2]:
+            level, sort, _ = pg.chosen
+            response.set_cookie(
+                sort_cookie(pg.lib["id"], pg.view, level), sort, max_age=COOKIE_AGE, samesite="lax"
+            )
+        return response
+
     def lib_config(lib_id: int) -> dict:
         c = db.connect(settings.db_path)
         try:
@@ -294,13 +313,15 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         view: str | None = None,
         path: str | None = None,
         q: str = "",
-        sort: str = "name",
+        sort: str | None = None,
         page: int = Query(1, ge=1),
     ) -> Response:
         lib = get_library(library_id)
         config = lib_config(library_id)
         chosen = browse.resolve_view(config, view, request.cookies.get(view_cookie(library_id)))
-        pg = browse.Page(lib, config, chosen, sort, page, q)
+        pg = browse.Page(
+            lib, config, chosen, sort, page, q, remembered_sorts(request, library_id, chosen)
+        )
 
         def art_url(rel_dir: str) -> str | None:
             if folder_art(lib, rel_dir) is None:
@@ -322,7 +343,8 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         if body is None:
             raise HTTPException(status_code=404, detail="no such folder")
         title = lib["name"] if not path else f"{path.strip('/').rsplit('/', 1)[-1]} · {lib['name']}"
-        return remember(wrap(title, body, current_library=lib, search=q), library_id, chosen)
+        response = wrap(title, body, current_library=lib, search=q)
+        return remember_sort(remember(response, library_id, chosen), pg)
 
     @app.get("/library/{library_id}/folder-art", include_in_schema=False)
     def folder_art_file(library_id: int, path: str = "") -> FileResponse:
@@ -334,11 +356,18 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     @app.get("/library/{library_id}/series", response_class=HTMLResponse, include_in_schema=False)
     def title_view(
-        library_id: int, name: str, year: int | None = None, sort: str = "name"
+        request: Request,
+        library_id: int,
+        name: str,
+        year: int | None = None,
+        sort: str | None = None,
+        page: int = Query(1, ge=1),
     ) -> Response:
         lib = get_library(library_id)
         config = lib_config(library_id)
-        pg = browse.Page(lib, config, "titles", sort, 1)
+        pg = browse.Page(
+            lib, config, "titles", sort, page, "", remembered_sorts(request, library_id, "titles")
+        )
         c = db.connect(settings.db_path)
         try:
             body = browse.title_page(c, pg, name, year)
@@ -346,7 +375,17 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             c.close()
         if body is None:
             raise HTTPException(status_code=404, detail="no such title")
-        return remember(wrap(name, body, current_library=lib), library_id)
+        return remember_sort(remember(wrap(name, body, current_library=lib), library_id), pg)
+
+    @app.get("/item/{item_id}/panel", response_class=HTMLResponse, include_in_schema=False)
+    def item_panel(request: Request, item_id: int) -> HTMLResponse:
+        """The issue details as a fragment, for the pop-up over the grid."""
+        item = get_item(item_id)
+        lib = get_library(item["library_id"])
+        config = lib_config(lib["id"])
+        view = browse.resolve_view(config, None, request.cookies.get(view_cookie(lib["id"])))
+        crumbs = browse.item_crumbs(item, lib, view)
+        return HTMLResponse(ui.item_panel(item, lib, crumbs))
 
     @app.get("/item/{item_id}", response_class=HTMLResponse, include_in_schema=False)
     def item_view(request: Request, item_id: int) -> Response:
@@ -396,7 +435,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         )
 
     @app.get("/read/{item_id}", response_class=HTMLResponse, include_in_schema=False)
-    def read_view(item_id: int) -> HTMLResponse:
+    def read_view(item_id: int, back: str | None = None) -> HTMLResponse:
         item = get_item(item_id)
         if item.get("error"):
             raise HTTPException(status_code=409, detail="this file can't be read")
@@ -407,7 +446,11 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from None
         if count < 1:
             raise HTTPException(status_code=409, detail="no pages found")
-        return HTMLResponse(reader.render(item, count, f"/item/{int(item['id'])}"))
+        # Only same-site paths are accepted as the way back, never another site.
+        safe_back = back if back and back.startswith("/") and not back.startswith("//") else None
+        if safe_back and ("\\" in safe_back or "\n" in safe_back or "\r" in safe_back):
+            safe_back = None
+        return HTMLResponse(reader.render(item, count, safe_back or f"/item/{int(item['id'])}"))
 
     @app.get("/api/v1/items/{item_id}/pages")
     def item_pages(item_id: int) -> dict:

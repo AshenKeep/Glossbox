@@ -1,6 +1,6 @@
 """Shared page layout: top bar with the library switcher, search and Admin menu.
 
-Like Audiobookshelf, the library you are browsing is chosen from a dropdown in
+The library you are browsing is chosen from a dropdown in
 the top bar; everything below it shows that library only. Admin pages (status,
 logs, backups) sit under the Admin menu.
 """
@@ -128,5 +128,6 @@ def page(
 {body}
 </main>
 {_THEME_TOGGLE}
+<script src="/static/app.js?v={e(__version__)}" defer></script>
 </body>
 </html>"""

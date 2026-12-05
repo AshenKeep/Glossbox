@@ -1,23 +1,28 @@
 """Ways to browse a library. An admin picks which ones each library offers and
 which one opens first (Admin → Libraries); readers switch with the tabs.
 
-  folders  The folders exactly as they are on disk: Playboy → 1985 → issues.
-           Like Ubooquity. Folder art (folder.jpg, cover.jpg...) is used if
-           present, otherwise a cover from inside the folder.
-  titles   Grouped by title / series from the files' metadata (ComicInfo,
-           PDF info, the file name), then by year. Like Kavita's series and
-           Audiobookshelf's Series page; a misfiled issue still lands with
+  folders  The folders exactly as they are on disk: Time → 2020 → issues.
+           Folder art (folder.jpg, cover.jpg...) is used if present,
+           otherwise a cover from inside the folder.
+  titles   Grouped by the title stored in the files (ComicInfo, PDF info,
+           the file name), then by year. A misfiled issue still lands with
            its title.
-  series   Every folder that holds files is one series, at any depth. Like
-           Komga, so Playboy/1985 shows as a series called "1985".
-  issues   Every issue in one grid, A–Z, newest added or newest released.
-           Like Audiobookshelf's Library page.
+  series   Every folder that holds files is one series, at any depth, so
+           Time/2020 shows as a series called "2020".
+  issues   Every issue in one grid.
+
+Sorting: a page is either a grid of groups (folders, titles, years) or a list
+of issues. Lists of issues default to issue number when the files have
+usable numbers, otherwise release date (oldest first, i.e. reading order).
+Grids of groups default to release date, newest first. The reader's own choice
+is remembered per library, view and kind of page (see app.py).
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 from collections.abc import Callable
 from urllib.parse import urlencode
@@ -28,26 +33,36 @@ from glossbox.layout import e
 PER_PAGE = 60
 
 VIEWS: dict[str, tuple[str, str]] = {
-    "folders": ("Folders", "The folders exactly as they are on disk, like Ubooquity."),
+    "folders": (
+        "Folders",
+        "Browse the folders exactly as they are laid out on your drive, "
+        "for example Time → 2020 → each issue.",
+    ),
     "titles": (
         "Titles",
-        "Grouped by title or series from the files' metadata, then by year, "
-        "like Kavita and Audiobookshelf's Series page.",
+        "Issues grouped by the title stored inside each file, then by year. "
+        "Issues saved in the wrong folder still show up under the right title.",
     ),
     "series": (
         "Series folders",
-        "Every folder that holds files is a series, at any depth, like Komga.",
+        "Every folder that holds issues becomes its own series, however deep it sits. "
+        "A year folder shows on its own, for example “2020”.",
     ),
-    "issues": ("All issues", "Every issue in one grid, like Audiobookshelf's Library page."),
+    "issues": ("All issues", "Every issue in the library in one big grid."),
 }
 DEFAULT_VIEW = "folders"
 
-SORTS = {
+SORT_LABELS = {
+    "number": "Issue number",
+    "released-asc": "Release date, oldest first",
+    "released": "Release date, newest first",
     "name": "Name A–Z",
     "name-desc": "Name Z–A",
     "recent": "Recently added",
-    "released": "Newest release",
 }
+GROUP_SORTS = ("released", "released-asc", "name", "name-desc", "recent")
+ISSUE_SORTS = ("number", "released-asc", "released", "name", "name-desc", "recent")
+LEVELS = ("groups", "issues")
 
 MONTHS = (
     "January February March April May June July August September October November December"
@@ -55,9 +70,10 @@ MONTHS = (
 
 TITLE_KEY = "COALESCE(NULLIF(series, ''), NULLIF(title, ''), rel_path)"
 ITEM_COLS = (
-    "id, rel_path, title, series, issue, year, month, release_date, error, warning, "
+    "id, rel_path, title, series, issue, volume, year, month, release_date, error, warning, "
     "added_at, cover_file IS NOT NULL AS has_cover"
 )
+_NUMBER = re.compile(r"^\s*#?\s*(\d+(?:\.\d+)?)")
 
 
 # ---- per-library settings ------------------------------------------------------
@@ -128,6 +144,21 @@ def _stem(rel_path: str) -> str:
     return name.rsplit(".", 1)[0] if "." in name else name
 
 
+def issue_number(row: dict) -> float | None:
+    m = _NUMBER.match(str(row.get("issue") or ""))
+    return float(m.group(1)) if m else None
+
+
+def numbers_usable(rows: list[dict]) -> bool:
+    """True when the issues carry numbers that put them in a clear order.
+
+    Magazines named "03 - Time 2020-03" get issue "03" from the file name,
+    which repeats every year; numbers that repeat are not used.
+    """
+    numbers = [n for n in (issue_number(r) for r in rows) if n is not None]
+    return bool(numbers) and len(numbers) == len(set(numbers))
+
+
 def issue_label(row: dict, kind: str) -> str:
     """How an issue is named in a grid of one title's issues."""
     issue = str(row.get("issue") or "").strip()
@@ -160,9 +191,10 @@ def _badge(row: dict) -> str:
 
 
 def _item_tile(row: dict, label: str, sub: str = "") -> str:
+    item_id = int(row["id"])
     return (
-        f"<a class=tile href='/item/{int(row['id'])}' title='{e(row['rel_path'])}'>"
-        f"<div class=cover>{_cover(row['id'], row['has_cover'], label)}{_badge(row)}</div>"
+        f"<a class=tile href='/item/{item_id}' data-item='{item_id}' title='{e(row['rel_path'])}'>"
+        f"<div class=cover>{_cover(item_id, row['has_cover'], label)}{_badge(row)}</div>"
         f"<div class=name>{e(label)}</div><div class=sub>{e(sub)}</div></a>"
     )
 
@@ -182,48 +214,125 @@ def _group_tile(href: str, name: str, sub: str, cover_row: dict | None, n: int, 
     )
 
 
+def _release_key(r: dict) -> tuple:
+    return (
+        r.get("year") or 0,
+        r.get("month") or 0,
+        str(r.get("release_date") or ""),
+        natural_key(r["rel_path"]),
+    )
+
+
 def _better_cover(a: dict | None, b: dict) -> dict:
     """Prefer an item with a cover, then the newest release, as a group's cover."""
     if a is None:
         return b
-
-    def rank(r: dict) -> tuple:
-        return (bool(r["has_cover"]), r["year"] or 0, r["month"] or 0, natural_key(r["rel_path"]))
-
-    return b if rank(b) > rank(a) else a
-
-
-def _release_key(r: dict) -> tuple:
-    return (r.get("year") or 0, r.get("month") or 0, natural_key(r["rel_path"]))
+    return (
+        b
+        if (bool(b["has_cover"]), _release_key(b)) > (bool(a["has_cover"]), _release_key(a))
+        else a
+    )
 
 
-def _sort_items(rows: list[dict], sort: str, name_of: Callable[[dict], str]) -> list[dict]:
+def sort_issues(rows: list[dict], sort: str, name_of: Callable[[dict], str]) -> list[dict]:
+    if sort == "number":
+        return sorted(
+            rows,
+            key=lambda r: (
+                issue_number(r) is None,
+                issue_number(r) or 0,
+                _release_key(r),
+            ),
+        )
     if sort == "recent":
         return sorted(rows, key=lambda r: r.get("added_at") or "", reverse=True)
-    if sort == "released":
-        return sorted(rows, key=_release_key, reverse=True)
-    return sorted(rows, key=lambda r: natural_key(name_of(r)), reverse=sort == "name-desc")
+    if sort in ("released", "released-asc"):
+        return sorted(rows, key=_release_key, reverse=sort == "released")
+    return sorted(
+        rows,
+        key=lambda r: (natural_key(name_of(r)), _release_key(r)),
+        reverse=sort == "name-desc",
+    )
+
+
+def sort_groups(groups: list[dict], sort: str) -> list[dict]:
+    """Groups are dicts with 'name', 'latest' (an item row) and 'added_at'."""
+    if sort == "recent":
+        return sorted(groups, key=lambda g: g["added_at"], reverse=True)
+    if sort in ("released", "released-asc"):
+        return sorted(groups, key=lambda g: _release_key(g["latest"]), reverse=sort == "released")
+    return sorted(groups, key=lambda g: natural_key(g["name"]), reverse=sort == "name-desc")
+
+
+def _group(name: str, items: list[dict], **extra) -> dict:
+    latest = max(items, key=_release_key)
+    cover = None
+    for r in items:
+        cover = _better_cover(cover, r)
+    years = [r["year"] for r in items if r["year"]]
+    return {
+        "name": name,
+        "items": items,
+        "latest": latest,
+        "cover": cover,
+        "years": years,
+        "added_at": max((r["added_at"] or "") for r in items),
+    } | extra
 
 
 # ---- page frame: header, view tabs, sort, pager ---------------------------------
 
 
 class Page:
-    """Collects tiles and renders them with the shared library page frame."""
+    """Collects tiles and renders them with the shared library page frame.
 
-    def __init__(self, lib: dict, config: dict, view: str, sort: str, page: int, q: str = ""):
+    `requested_sort` is the ?sort= value (None if absent); `remembered` maps a
+    level ("groups" / "issues") to the sort the reader last picked. After
+    rendering, `chosen` holds (level, sort, explicit) so the app can remember
+    an explicit choice.
+    """
+
+    def __init__(
+        self,
+        lib: dict,
+        config: dict,
+        view: str,
+        requested_sort: str | None,
+        page: int,
+        q: str = "",
+        remembered: dict[str, str] | None = None,
+    ):
         self.lib = lib
         self.config = config
         self.view = view
-        self.sort = sort if sort in SORTS else "name"
+        self.requested_sort = requested_sort or None
+        self.remembered = remembered or {}
         self.page = max(1, page)
         self.q = q.strip()
+        self.sort = "released"
+        self.chosen: tuple[str, str, bool] | None = None
+
+    def pick_sort(self, level: str, issues: list[dict] | None = None) -> str:
+        allowed = ISSUE_SORTS if level == "issues" else GROUP_SORTS
+        if self.requested_sort in allowed:
+            self.sort = self.requested_sort
+            self.chosen = (level, self.sort, True)
+            return self.sort
+        remembered = self.remembered.get(level)
+        if remembered in allowed:
+            self.sort = remembered
+        elif level == "issues":
+            self.sort = (
+                "number" if issues is not None and numbers_usable(issues) else "released-asc"
+            )
+        else:
+            self.sort = "released"
+        self.chosen = (level, self.sort, False)
+        return self.sort
 
     def url(self, **kw) -> str:
-        args = {"view": self.view, "sort": self.sort} | kw
+        args = {"view": self.view} | kw
         args = {k: v for k, v in args.items() if v not in ("", None)}
-        if args.get("sort") == "name":
-            args.pop("sort")
         if args.get("page") == 1:
             args.pop("page")
         return f"/library/{int(self.lib['id'])}?" + urlencode(args)
@@ -232,7 +341,7 @@ class Page:
         if len(self.config["enabled"]) < 2:
             return ""
         links = "".join(
-            f"<a class='{'on' if v == self.view else ''}' href='{e(self.url(view=v, sort=self.sort))}' "
+            f"<a class='{'on' if v == self.view else ''}' href='{e(self.url(view=v))}' "
             f"title='{e(VIEWS[v][1])}'>{e(VIEWS[v][0])}</a>"
             for v in self.config["enabled"]
         )
@@ -247,29 +356,42 @@ class Page:
         count_text: str,
         crumbs: list[tuple[str, str | None]] | None = None,
         hidden: dict | None = None,
-        sorts: tuple[str, ...] = tuple(SORTS),
+        base_url: str | None = None,
         empty: str = "Nothing here yet. Run a scan from Admin → Status.",
     ) -> str:
+        level = self.chosen[0] if self.chosen else "groups"
+        sorts = ISSUE_SORTS if level == "issues" else GROUP_SORTS
         total = len(tiles)
         pages = max(1, math.ceil(total / PER_PAGE))
         page = min(self.page, pages)
         shown = tiles[(page - 1) * PER_PAGE : page * PER_PAGE]
-        hidden = {"view": self.view} | (hidden or {})
+        hidden = ({"view": self.view} if base_url is None else {}) | (hidden or {})
         if self.q:
             hidden["q"] = self.q
         hidden_inputs = "".join(
-            f"<input type=hidden name='{e(k)}' value='{e(v)}'>" for k, v in hidden.items() if v
+            f"<input type=hidden name='{e(k)}' value='{e(v)}'>"
+            for k, v in hidden.items()
+            if v not in ("", None)
         )
         sort_opts = "".join(
-            f"<option value='{k}' {'selected' if k == self.sort else ''}>{SORTS[k]}</option>"
+            f"<option value='{k}' {'selected' if k == self.sort else ''}>{SORT_LABELS[k]}</option>"
             for k in sorts
         )
+
+        def link(**kw) -> str:
+            args = {k: v for k, v in (hidden | kw).items() if v not in ("", None)}
+            if args.get("page") == 1:
+                args.pop("page")
+            base = base_url or f"/library/{int(self.lib['id'])}"
+            return f"{base}?" + urlencode(args)
+
         clear = ""
         if self.q:
             keep = {k: v for k, v in hidden.items() if k != "q"}
-            clear = f"<a class=btn href='{e(self.url(**keep))}'>Clear search</a>"
+            clear = f"<a class=btn href='{e(link(**keep, q=''))}'>Clear search</a>"
+        action = f" action='{e(base_url)}'" if base_url else ""
         toolbar = (
-            f"<form class=toolbar method=get>{hidden_inputs}"
+            f"<form class=toolbar method=get{action}>{hidden_inputs}"
             f"<label class=muted for=sort>Sort</label>"
             f"<select id=sort name=sort onchange='this.form.submit()'>{sort_opts}</select>"
             f"<span class=sep></span>{clear}</form>"
@@ -281,7 +403,7 @@ class Page:
             for n in nums:
                 if n - prev > 1:
                     parts.append("<span class=muted>…</span>")
-                href = self.url(**hidden, page=n)
+                href = link(page=n, sort=self.sort)
                 parts.append(f"<a class='btn {'on' if n == page else ''}' href='{e(href)}'>{n}</a>")
                 prev = n
             pager = f"<nav class=pager>{''.join(parts)}</nav>"
@@ -314,6 +436,15 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n:,} {one if n == 1 else (many or one + 's')}"
 
 
+def _items(conn: sqlite3.Connection, lib_id: int, prefix: str = "", extra: str = "") -> list[dict]:
+    sql = f"SELECT {ITEM_COLS}{extra} FROM items WHERE library_id = ?"  # noqa: S608 - fixed SQL
+    params: list = [lib_id]
+    if prefix:
+        sql += " AND rel_path LIKE ? ESCAPE '\\'"
+        params.append(_esc_like(prefix) + "%")
+    return [dict(r) for r in conn.execute(sql, params)]
+
+
 # ---- search (any view) ------------------------------------------------------------
 
 
@@ -328,7 +459,8 @@ def _search(conn: sqlite3.Connection, pg: Page, prefix: str = "") -> str:
         sql += " AND rel_path LIKE ? ESCAPE '\\'"
         params.append(_esc_like(prefix) + "%")
     rows = [dict(r) for r in conn.execute(sql, params)]
-    rows = _sort_items(rows, pg.sort, lambda r: r["rel_path"])
+    sort = pg.pick_sort("issues", rows)
+    rows = sort_issues(rows, sort, lambda r: r["rel_path"])
     tiles = [_item_tile(r, _stem(r["rel_path"]), r["release_date"] or "") for r in rows]
     where = f" in {prefix.rstrip('/')}" if prefix else ""
     return pg.render(
@@ -341,7 +473,7 @@ def _search(conn: sqlite3.Connection, pg: Page, prefix: str = "") -> str:
     )
 
 
-# ---- folders (Ubooquity) ------------------------------------------------------------
+# ---- folders ----------------------------------------------------------------------
 
 
 def folders_page(
@@ -354,51 +486,43 @@ def folders_page(
     prefix = f"{path}/" if path else ""
     if pg.q:
         return _search(conn, pg, prefix)
-    sql = f"SELECT {ITEM_COLS} FROM items WHERE library_id = ?"  # noqa: S608 - fixed columns
-    params: list = [pg.lib["id"]]
-    if prefix:
-        sql += " AND rel_path LIKE ? ESCAPE '\\'"
-        params.append(_esc_like(prefix) + "%")
-    rows = [dict(r) for r in conn.execute(sql, params)]
+    rows = _items(conn, pg.lib["id"], prefix)
     if path and not rows:
         return None
 
-    folders: dict[str, dict] = {}
+    by_folder: dict[str, list[dict]] = {}
     files: list[dict] = []
     for r in rows:
         rest = r["rel_path"][len(prefix) :]
         if "/" in rest:
-            name = rest.split("/", 1)[0]
-            f = folders.setdefault(
-                name, {"name": name, "n": 0, "cover": None, "added_at": "", "years": []}
-            )
-            f["n"] += 1
-            f["cover"] = _better_cover(f["cover"], r)
-            f["added_at"] = max(f["added_at"], r["added_at"] or "")
-            if r["year"]:
-                f["years"].append(r["year"])
+            by_folder.setdefault(rest.split("/", 1)[0], []).append(r)
         else:
             files.append(r)
 
-    folder_list = list(folders.values())
-    if pg.sort == "recent":
-        folder_list.sort(key=lambda f: f["added_at"], reverse=True)
-    elif pg.sort == "released":
-        folder_list.sort(key=lambda f: _release_key(f["cover"]), reverse=True)
+    if by_folder:
+        sort = pg.pick_sort("groups")
+        folders = sort_groups([_group(n, items) for n, items in by_folder.items()], sort)
+        file_sort = sort
     else:
-        folder_list.sort(key=lambda f: natural_key(f["name"]), reverse=pg.sort == "name-desc")
-    files = _sort_items(files, pg.sort, lambda r: _stem(r["rel_path"]))
+        folders = []
+        file_sort = pg.pick_sort("issues", files)
+    files = sort_issues(files, file_sort, lambda r: _stem(r["rel_path"]))
 
     tiles = []
-    for f in folder_list:
+    for f in folders:
         sub_path = f"{prefix}{f['name']}"
         years = _years(min(f["years"]), max(f["years"])) if f["years"] else ""
         if years == f["name"]:  # a year folder: don't repeat its own name
             years = ""
-        sub = _plural(f["n"], "issue") + (f" · {years}" if years else "")
+        sub = _plural(len(f["items"]), "issue") + (f" · {years}" if years else "")
         tiles.append(
             _group_tile(
-                pg.url(path=sub_path), f["name"], sub, f["cover"], f["n"], art=art_url(sub_path)
+                pg.url(path=sub_path),
+                f["name"],
+                sub,
+                f["cover"],
+                len(f["items"]),
+                art=art_url(sub_path),
             )
         )
     for r in files:
@@ -413,8 +537,8 @@ def folders_page(
             crumbs.append((part, pg.url(path="/".join(parts[: i + 1]))))
         title = parts[-1]
     bits = []
-    if folder_list:
-        bits.append(_plural(len(folder_list), "folder"))
+    if folders:
+        bits.append(_plural(len(folders), "folder"))
     if files:
         bits.append(_plural(len(files), "issue"))
     return pg.render(
@@ -427,21 +551,14 @@ def folders_page(
     )
 
 
-# ---- series folders (Komga) ------------------------------------------------------------
+# ---- series folders ---------------------------------------------------------------
 
 
 def series_folders_page(conn: sqlite3.Connection, pg: Page, path: str | None = None) -> str | None:
     if pg.q:
         return _search(conn, pg)
-    rows = [
-        dict(r)
-        for r in conn.execute(
-            f"SELECT {ITEM_COLS} FROM items WHERE library_id = ?",  # noqa: S608
-            (pg.lib["id"],),
-        )
-    ]
     groups: dict[str, list[dict]] = {}
-    for r in rows:
+    for r in _items(conn, pg.lib["id"]):
         folder = r["rel_path"].rsplit("/", 1)[0] if "/" in r["rel_path"] else ""
         groups.setdefault(folder, []).append(r)
 
@@ -450,7 +567,8 @@ def series_folders_page(conn: sqlite3.Connection, pg: Page, path: str | None = N
         items = groups.get(path)
         if not items:
             return None
-        items = _sort_items(items, pg.sort, lambda r: _stem(r["rel_path"]))
+        sort = pg.pick_sort("issues", items)
+        items = sort_issues(items, sort, lambda r: _stem(r["rel_path"]))
         tiles = [_item_tile(r, _stem(r["rel_path"]), r["release_date"] or "") for r in items]
         name = path.rsplit("/", 1)[-1] if path else pg.lib["name"]
         return pg.render(
@@ -459,32 +577,21 @@ def series_folders_page(conn: sqlite3.Connection, pg: Page, path: str | None = N
             pretitle=f"Series · {path.rsplit('/', 1)[0]}" if "/" in path else "Series",
             count_text=_plural(len(items), "issue"),
             crumbs=[(pg.lib["name"], pg.url())],
-            hidden={"path": path},
+            hidden={"path": path or "/"},
         )
 
-    entries = []
-    for folder, items in groups.items():
-        cover = None
-        for r in items:
-            cover = _better_cover(cover, r)
-        entries.append(
-            {
-                "folder": folder,
-                "name": folder.rsplit("/", 1)[-1] if folder else f"{pg.lib['name']} (top folder)",
-                "items": items,
-                "cover": cover,
-                "added_at": max((r["added_at"] or "") for r in items),
-            }
-        )
-    if pg.sort == "recent":
-        entries.sort(key=lambda x: x["added_at"], reverse=True)
-    elif pg.sort == "released":
-        entries.sort(key=lambda x: _release_key(x["cover"]), reverse=True)
-    else:
-        entries.sort(
-            key=lambda x: (natural_key(x["name"]), natural_key(x["folder"])),
-            reverse=pg.sort == "name-desc",
-        )
+    sort = pg.pick_sort("groups")
+    entries = sort_groups(
+        [
+            _group(
+                folder.rsplit("/", 1)[-1] if folder else f"{pg.lib['name']} (top folder)",
+                items,
+                folder=folder,
+            )
+            for folder, items in groups.items()
+        ],
+        sort,
+    )
     tiles = []
     for x in entries:
         parent = x["folder"].rsplit("/", 1)[0] if "/" in x["folder"] else ""
@@ -502,53 +609,29 @@ def series_folders_page(conn: sqlite3.Connection, pg: Page, path: str | None = N
     )
 
 
-# ---- titles from metadata (Kavita / Audiobookshelf series) ---------------------------------
-
-
-def _title_rows(conn: sqlite3.Connection, lib_id: int) -> dict[str, list[dict]]:
-    groups: dict[str, list[dict]] = {}
-    for r in conn.execute(
-        f"SELECT {ITEM_COLS}, {TITLE_KEY} AS tkey FROM items WHERE library_id = ?",  # noqa: S608
-        (lib_id,),
-    ):
-        groups.setdefault(r["tkey"], []).append(dict(r))
-    return groups
+# ---- titles from metadata ------------------------------------------------------------
 
 
 def titles_page(conn: sqlite3.Connection, pg: Page) -> str:
     if pg.q:
         return _search(conn, pg)
-    entries = []
-    for name, items in _title_rows(conn, pg.lib["id"]).items():
-        cover = None
-        for r in items:
-            cover = _better_cover(cover, r)
-        years = [r["year"] for r in items if r["year"]]
-        entries.append(
-            {
-                "name": name,
-                "items": items,
-                "cover": cover,
-                "years": years,
-                "added_at": max((r["added_at"] or "") for r in items),
-            }
-        )
-    if pg.sort == "recent":
-        entries.sort(key=lambda x: x["added_at"], reverse=True)
-    elif pg.sort == "released":
-        entries.sort(key=lambda x: _release_key(x["cover"]), reverse=True)
-    else:
-        entries.sort(key=lambda x: natural_key(x["name"]), reverse=pg.sort == "name-desc")
+    groups: dict[str, list[dict]] = {}
+    for r in _items(conn, pg.lib["id"], extra=f", {TITLE_KEY} AS tkey"):
+        groups.setdefault(r["tkey"], []).append(r)
+    sort = pg.pick_sort("groups")
+    entries = sort_groups([_group(name, items) for name, items in groups.items()], sort)
     tiles = []
     for x in entries:
         span = _years(min(x["years"]), max(x["years"])) if x["years"] else ""
         n = len(x["items"])
-        if n == 1:
-            href = f"/item/{int(x['items'][0]['id'])}"
-        else:
-            href = title_url(pg.lib["id"], x["name"])
         sub = _plural(n, "issue") + (f" · {span}" if span else "")
-        tiles.append(_group_tile(href, x["name"], sub, x["cover"], n))
+        if n == 1:
+            r = x["items"][0]
+            tiles.append(_item_tile(r, x["name"], sub))
+        else:
+            tiles.append(
+                _group_tile(title_url(pg.lib["id"], x["name"]), x["name"], sub, x["cover"], n)
+            )
     noun = ("series", "series") if pg.lib["kind"] == "comic" else ("title", "titles")
     return pg.render(
         tiles,
@@ -577,30 +660,30 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
     if not items:
         return None
     lib_id = pg.lib["id"]
-    kind = pg.lib["kind"]
-    years = sorted({r["year"] or 0 for r in items})
+    base = f"/library/{int(lib_id)}/series"
     crumbs: list[tuple[str, str | None]] = [(pg.lib["name"], pg.url(view="titles"))]
-    sorts = ("released", "name", "name-desc", "recent")
+    years = sorted({r["year"] or 0 for r in items})
 
     if year is None and len(years) > 1:
-        tiles = []
-        order = sorted(years, reverse=pg.sort in ("released", "name-desc"))
-        for y in order:
-            in_year = [r for r in items if (r["year"] or 0) == y]
-            cover = None
-            for r in in_year:
-                cover = _better_cover(cover, r)
-            label = str(y) if y else "Unknown year"
-            tiles.append(
-                _group_tile(
-                    title_url(lib_id, name, y),
-                    label,
-                    _plural(len(in_year), "issue"),
-                    cover,
-                    len(in_year),
-                )
+        sort = pg.pick_sort("groups")
+        groups = [
+            _group(
+                str(y) if y else "Unknown year", [r for r in items if (r["year"] or 0) == y], y=y
             )
-        span = _years(min(y for y in years if y), max(years)) if any(years) else ""
+            for y in years
+        ]
+        tiles = [
+            _group_tile(
+                title_url(lib_id, name, g["y"]),
+                g["name"],
+                _plural(len(g["items"]), "issue"),
+                g["cover"],
+                len(g["items"]),
+            )
+            for g in sort_groups(groups, sort)
+        ]
+        real = [y for y in years if y]
+        span = _years(min(real), max(real)) if real else ""
         return pg.render(
             tiles,
             title=name,
@@ -609,7 +692,7 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
             + (f" · {span}" if span else ""),
             crumbs=crumbs,
             hidden={"name": name},
-            sorts=sorts,
+            base_url=base,
         )
 
     if year is not None:
@@ -617,19 +700,9 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
         if not items:
             return None
         crumbs.append((name, title_url(lib_id, name)))
-    if pg.sort in ("name", "name-desc"):
-        items.sort(
-            key=lambda r: (
-                r["month"] or 0,
-                natural_key(str(r["issue"] or "")),
-                natural_key(r["rel_path"]),
-            ),
-            reverse=pg.sort == "name-desc",
-        )
-        items.sort(key=lambda r: r["year"] or 0, reverse=pg.sort == "name-desc")
-    else:
-        items = _sort_items(items, pg.sort, lambda r: r["rel_path"])
-    tiles = [_item_tile(r, issue_label(r, kind), r["release_date"] or "") for r in items]
+    sort = pg.pick_sort("issues", items)
+    items = sort_issues(items, sort, lambda r: issue_label(r, pg.lib["kind"]))
+    tiles = [_item_tile(r, issue_label(r, pg.lib["kind"]), r["release_date"] or "") for r in items]
     heading = name if year is None else (str(year) if year else "Unknown year")
     return pg.render(
         tiles,
@@ -638,30 +711,33 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
         count_text=_plural(len(items), "issue"),
         crumbs=crumbs,
         hidden={"name": name, "year": year if year is not None else ""},
-        sorts=sorts,
+        base_url=base,
     )
 
 
-# ---- all issues (Audiobookshelf library) ------------------------------------------------
+# ---- all issues ---------------------------------------------------------------------
 
 
 def issues_page(conn: sqlite3.Connection, pg: Page) -> str:
     if pg.q:
         return _search(conn, pg)
-    rows = [
-        dict(r)
-        for r in conn.execute(
-            f"SELECT {ITEM_COLS}, {TITLE_KEY} AS tkey FROM items WHERE library_id = ?",  # noqa: S608
-            (pg.lib["id"],),
-        )
-    ]
-    if pg.sort in ("name", "name-desc"):
+    rows = _items(conn, pg.lib["id"], extra=f", {TITLE_KEY} AS tkey")
+    sort = pg.pick_sort("issues", rows)
+    if sort in ("name", "name-desc"):
         rows.sort(
-            key=lambda r: (natural_key(r["tkey"]), _release_key(r)),
-            reverse=pg.sort == "name-desc",
+            key=lambda r: (natural_key(r["tkey"]), _release_key(r)), reverse=sort == "name-desc"
+        )
+    elif sort == "number":
+        rows.sort(
+            key=lambda r: (
+                natural_key(r["tkey"]),
+                issue_number(r) is None,
+                issue_number(r) or 0,
+                _release_key(r),
+            )
         )
     else:
-        rows = _sort_items(rows, pg.sort, lambda r: r["rel_path"])
+        rows = sort_issues(rows, sort, lambda r: r["rel_path"])
     kind = pg.lib["kind"]
     tiles = [
         _item_tile(
@@ -679,7 +755,7 @@ def issues_page(conn: sqlite3.Connection, pg: Page) -> str:
     )
 
 
-# ---- breadcrumbs for an item, matching the view the reader browses with -------------------
+# ---- where an item sits, matching the view the reader browses with -------------------
 
 
 def item_crumbs(item: dict, lib: dict, view: str) -> list[tuple[str, str]]:

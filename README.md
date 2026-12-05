@@ -5,7 +5,7 @@ too. Glossbox serves your collection over **OPDS** (the catalogue format reader
 apps like Panels use), and keeps your files in a normal, browsable folder
 structure, so they stay usable even if Glossbox is gone.
 
-Where Glossbox differs from Ubooquity and similar servers: it will **manage**
+Where Glossbox differs from most comic and magazine servers: it will **manage**
 the files, not just read them. That means writing metadata into the files
 themselves and organising them into a folder layout you choose. Eventually it
 will also handle downloads, to replace Pressarr.
@@ -52,31 +52,48 @@ will also handle downloads, to replace Pressarr.
 - Scheduled, consistent backups of the database, with restore from the web
   page or the command line (see [Backups](#backups-and-restore)).
 - **Web interface** (light and dark, works on phones):
-  - A **library switcher** in the top bar, like Audiobookshelf. Glossbox
-    goes back to the library and view you used last.
+  - A **library switcher** in the top bar. Glossbox goes back to the library
+    and view you used last.
   - Four ways to browse, chosen per library under **Admin → Libraries**;
     readers switch between them with tabs:
 
-    | View | What you see | Like |
-    |---|---|---|
-    | **Folders** (default) | The folders as they are on disk: Playboy → 2020 → issues | Ubooquity |
-    | **Titles** | Title or series from the metadata → year → issues | Kavita, Audiobookshelf series |
-    | **Series folders** | Every folder holding files is a series | Komga |
-    | **All issues** | Every issue in one grid | Audiobookshelf library |
+    | View | What you see |
+    |---|---|
+    | **Folders** (default) | The folders exactly as they are laid out on your drive, for example Time → 2020 → each issue |
+    | **Titles** | Issues grouped by the title stored inside each file, then by year. Issues saved in the wrong folder still show up under the right title |
+    | **Series folders** | Every folder that holds issues becomes its own series, however deep it sits. A year folder shows on its own, for example “2020” |
+    | **All issues** | Every issue in the library in one big grid |
 
-    Every view sorts by name, recently added or newest release. Folders use
-    `folder.jpg` / `cover.jpg` / `poster.jpg` (or `.png`) as their cover if
-    present, otherwise the newest issue's cover.
-  - An issue page has the cover, details, any warning or error, and **Read**
-    and **Download** buttons. Its breadcrumbs follow the view you browse with.
+  - **Sorting:** lists of issues go by issue number when the files have
+    numbers that don't repeat (most comics), otherwise by release date, oldest
+    first. Grids of titles, folders or years go by release date, newest
+    first. The **Sort** dropdown changes it, and your choice is remembered in
+    your browser for that library, view and kind of page.
+  - Folders use `folder.jpg` / `cover.jpg` / `poster.jpg` (or `.png`) as their
+    cover if present, otherwise the newest issue's cover.
+  - **Clicking an issue opens its details in a pop-up** over the grid: cover,
+    details, any warning or error, **Read** and **Download**. Close it with the
+    X, Esc, a click outside or the browser's Back button; you stay where you
+    were. ‹ › (or the arrow keys) step through the issues on the page. The
+    address holds `?item=`, so the link can be shared or refreshed.
 - **Web reader** for PDFs and comic archives:
-  - Modes: single page, two-page spread (cover alone, then pairs), vertical
-    scroll. Fit screen, fit width or fit height. Left-to-right or
-    right-to-left.
-  - Keys: arrows, Page Up/Down, Space, Home/End to turn pages; `1` `2` `3`
-    modes; `F` fit; `R` direction; Enter full screen; Esc back. On touch
-    screens, tap the left or right third to turn pages and the middle to show
-    or hide the controls.
+  - Modes: single page, two-page spread, vertical scroll. In a spread the
+    cover and any wide page (a double-page scan) show on their own, and a
+    pair never runs off the screen. Fit screen, fit width or fit height.
+    Left-to-right or right-to-left.
+  - **Zoom:** − / + buttons (click the percentage to reset), the `+` `-` `0`
+    keys, Ctrl + mouse wheel or trackpad pinch, double-click or double-tap a
+    spot, or pinch on a touch screen. Zoomed pages are fetched at a higher
+    resolution so small text stays sharp. Scroll bars appear whenever the page
+    is bigger than the window, and you can drag the page to move around. The
+    zoom stays as you turn pages.
+  - Keys: arrows turn pages; Page Up/Down and Space scroll a big page first,
+    then turn; Home/End; `1` `2` `3` modes; `F` fit; `R` direction; Enter full
+    screen; Esc back. On touch screens, tap the left or right third to turn
+    pages and the middle to show or hide the controls (while zoomed in, a tap
+    only shows or hides the controls).
+  - The ← button (and Esc) take you back to where you opened the issue, with
+    its pop-up open.
   - Pages are prepared on the server as JPEGs sized to your screen and cached
     in `config/cache/pages` (`GLOSSBOX_PAGE_CACHE_MB`). A damaged page shows a
     placeholder; the rest of the issue still reads.
@@ -279,13 +296,14 @@ user that can write to that share only.
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/` | Opens the library you used last (or the first; `/admin` if there are none) |
-| GET | `/library/{id}?view=&path=&q=&sort=&page=` | Browse a library. `view`: `folders`, `titles`, `series`, `issues`. `path`: folder inside the library. `sort`: `name`, `name-desc`, `recent`, `released` |
+| GET | `/library/{id}?view=&path=&q=&sort=&page=` | Browse a library. `view`: `folders`, `titles`, `series`, `issues`. `path`: folder inside the library. `sort`: `number`, `released-asc`, `released`, `name`, `name-desc`, `recent` |
 | GET | `/library/{id}/series?name=&year=` | Titles view: one title's years, or one year's issues |
 | GET | `/library/{id}/folder-art?path=` | A folder's `folder.jpg` (or similar) |
 | GET | `/admin/libraries` | Browse views per library (HTML) |
-| GET | `/item/{id}` | One issue: cover, details, Read and Download |
+| GET | `/item/{id}` | One issue as a full page (for direct links), with Back to its folder |
+| GET | `/item/{id}/panel` | The issue details for the pop-up (HTML fragment) |
 | GET | `/item/{id}/download` | Download the original file |
-| GET | `/read/{id}` | Web reader |
+| GET | `/read/{id}?back=` | Web reader. `back`: where its ← button goes (a path on this site) |
 | GET | `/admin` | Status page: scans, progress, errors (HTML) |
 | GET | `/logs` | Log files and scan reports (HTML) |
 | GET | `/logs/view?file=` | Read a log file or scan report in the browser |

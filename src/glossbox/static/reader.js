@@ -1,13 +1,21 @@
 /* Glossbox web reader.
  *
- * Modes:   single page, two-page spread (cover on its own, then pairs),
- *          vertical scroll (every page in one column).
- * Fit:     fit screen, fit width, fit height.
- * Order:   left-to-right or right-to-left (manga); flips page order in spreads
- *          and which side of the screen / which arrow key goes forward.
- * Keys:    arrows / PageUp / PageDown / Space / Home / End to turn pages,
- *          1 2 3 modes, F fit, R direction, Enter full screen, Esc back.
- * Taps:    left third / right third turn pages, middle shows or hides controls.
+ * Modes:   single page, two-page spread, vertical scroll (every page in one column).
+ *          In spreads the cover and any wide page (a double-page scan) show on
+ *          their own; the reader learns which pages are wide as they load.
+ * Fit:     fit screen, fit width, fit height. A spread of two pages never
+ *          runs off the screen: on Fit height it shrinks to fit if needed.
+ * Zoom:    − / + buttons, the + - 0 keys, Ctrl + mouse wheel (or trackpad
+ *          pinch), double-click or double-tap a spot, pinch on touch screens.
+ *          Zoomed pages are fetched at a higher resolution so text stays
+ *          sharp. Drag with the mouse to move around. The zoom level stays as
+ *          you turn pages; each new page starts at its top corner.
+ * Order:   left-to-right or right-to-left (manga).
+ * Keys:    arrows turn pages; Page Up/Down and Space scroll a zoomed page first,
+ *          then turn; Home / End; 1 2 3 modes; F fit; R direction;
+ *          Enter full screen; Esc back.
+ * Taps:    left third / right third turn pages, middle shows or hides the
+ *          controls. While zoomed in, a tap only shows or hides the controls.
  *
  * Mode, fit and direction are remembered in this browser. Reading position is
  * not saved yet; the URL (#p=12) holds the current page so reloads stay put.
@@ -16,39 +24,65 @@
   "use strict";
   const C = window.GLOSSBOX_READER;
   const N = C.pages;
+  const WIDTHS = [480, 720, 960, 1280, 1600, 2000, 2560, 3200, 4000]; // as pages.py
+  const ZMIN = 1, ZMAX = 5;
   const reader = document.getElementById("reader");
   const stage = document.getElementById("stage");
   const counter = document.getElementById("counter");
   const slider = document.getElementById("slider");
   const fitSel = document.getElementById("fit");
   const dirBtn = document.getElementById("dir");
+  const zoomLabel = document.getElementById("zoomLabel");
 
   const KEY = "glossbox-reader";
-  let settings = { mode: "single", fit: "contain", rtl: false };
+  const settings = { mode: "single", fit: "contain", rtl: false };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { /* private mode */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } };
 
-  let index = 0; // first page of the current view (0-based)
+  let index = 0;   // first page of the current view (0-based)
+  let zoom = 1;
+  const wide = new Set();   // pages known to be wider than tall
   const hash = /p=(\d+)/.exec(location.hash);
   if (hash) index = Math.min(N - 1, Math.max(0, parseInt(hash[1], 10) - 1));
 
-  // ---- page URLs --------------------------------------------------------
-  function requestWidth(perView) {
+  // ---- page URLs --------------------------------------------------------------
+  function bucket(w) {
+    for (const b of WIDTHS) if (b >= w) return b;
+    return WIDTHS[WIDTHS.length - 1];
+  }
+  function wantWidth(perView) {
     const dpr = window.devicePixelRatio || 1;
-    const w = settings.fit === "height" ? stage.clientHeight * 0.7 : stage.clientWidth / perView;
-    return Math.max(480, Math.round(w * dpr));
+    let base = stage.clientWidth / perView;
+    if (settings.mode === "scroll" && settings.fit === "contain") base = Math.min(base, stage.clientHeight * 0.75);
+    return bucket(Math.round(base * zoom * dpr));
   }
   function pageUrl(i, perView) {
-    return "/api/v1/items/" + C.id + "/pages/" + (i + 1) + "?w=" + requestWidth(perView);
+    return "/api/v1/items/" + C.id + "/pages/" + (i + 1) + "?w=" + wantWidth(perView);
+  }
+  function learn(i, img) {
+    if (img.naturalWidth > img.naturalHeight * 1.05 && !wide.has(i)) {
+      wide.add(i);
+      if (settings.mode === "spread") {
+        const shown = currentPages();
+        const now = viewOf(index);
+        if (shown.join() !== now.join()) render();
+      }
+    }
   }
   function makeImg(i, perView, lazy) {
     const img = document.createElement("img");
     img.alt = "Page " + (i + 1);
     img.dataset.page = String(i);
     img.decoding = "async";
-    if (lazy) img.dataset.src = pageUrl(i, perView);
-    else img.src = pageUrl(i, perView);
+    img.draggable = false;
+    const url = pageUrl(i, perView);
+    if (lazy) img.dataset.src = url; else img.src = url;
+    img.addEventListener("load", function () {
+      learn(i, img);
+      if (settings.mode !== "scroll") size();
+    });
     img.addEventListener("error", function () {
+      if (img.dataset.upgrading) return;
       const box = document.createElement("div");
       box.className = "missing";
       box.dataset.page = String(i);
@@ -58,27 +92,58 @@
     return img;
   }
 
-  // ---- views ----------------------------------------------------------------
+  // ---- which pages make up a view ------------------------------------------------
   function viewOf(i) {
     if (settings.mode !== "spread") return [i];
-    if (i === 0) return [0];
-    const start = i % 2 === 1 ? i : i - 1;
-    return start + 1 < N ? [start, start + 1] : [start];
+    let p = 0;
+    for (;;) {
+      const pair = p !== 0 && !wide.has(p) && p + 1 < N && !wide.has(p + 1);
+      const v = pair ? [p, p + 1] : [p];
+      if (i <= v[v.length - 1]) return v;
+      p = v[v.length - 1] + 1;
+    }
   }
-  function nextStart() {
-    const v = viewOf(index);
-    return Math.min(N - 1, v[v.length - 1] + 1);
+  function currentPages() {
+    return Array.prototype.map.call(stage.querySelectorAll(".view [data-page]"), function (el) {
+      return parseInt(el.dataset.page, 10);
+    }).sort(function (a, b) { return a - b; });
   }
-  function prevStart() {
-    if (settings.mode !== "spread") return Math.max(0, index - 1);
-    const v = viewOf(index);
-    if (v[0] <= 1) return 0;
-    return viewOf(v[0] - 1)[0];
+  const nextStart = () => Math.min(N - 1, viewOf(index).slice(-1)[0] + 1);
+  const prevStart = () => (viewOf(index)[0] === 0 ? 0 : viewOf(viewOf(index)[0] - 1)[0]);
+
+  // ---- layout ---------------------------------------------------------------------
+  function effectiveFit(pairs) {
+    // A pair on Fit height behaves like Fit screen so it never runs off the side.
+    return pairs && settings.fit === "height" ? "contain" : settings.fit;
+  }
+  function size(again) {
+    const cw = stage.clientWidth, ch = stage.clientHeight;
+    if (settings.mode === "scroll") {
+      stage.style.setProperty("--z", String(zoom));
+      return;
+    }
+    const view = stage.querySelector(".view");
+    if (!view) return;
+    const imgs = view.querySelectorAll("img, .missing");
+    const pair = imgs.length === 2;
+    const fit = effectiveFit(pair);
+    view.style.width = view.style.height = "";
+    if (fit === "contain") {
+      view.style.width = cw * zoom + "px";
+      view.style.height = ch * zoom + "px";
+    } else if (fit === "width") {
+      view.style.width = cw * zoom + "px";
+    } else {
+      view.style.height = ch * zoom + "px";
+    }
+    view.className = "view fit-" + fit + (pair ? " two" : "");
+    // A scroll bar appearing shrinks the window; size once more to match.
+    if (!again && (stage.clientWidth !== cw || stage.clientHeight !== ch)) size(true);
   }
 
   let observer = null;
   function render() {
-    stage.className = "fit-" + settings.fit + (settings.mode === "scroll" ? " scroll" : "");
+    stage.className = settings.mode === "scroll" ? "scroll fit-" + settings.fit : "pages";
     stage.innerHTML = "";
     if (observer) { observer.disconnect(); observer = null; }
 
@@ -87,57 +152,58 @@
       col.className = "column";
       for (let i = 0; i < N; i++) col.appendChild(makeImg(i, 1, true));
       stage.appendChild(col);
+      size();
       observer = new IntersectionObserver(function (entries) {
         entries.forEach(function (en) {
           const el = en.target;
           if (en.isIntersecting && el.dataset.src) { el.src = el.dataset.src; delete el.dataset.src; }
         });
-        let best = null;
-        col.querySelectorAll("[data-page]").forEach(function (el) {
-          const r = el.getBoundingClientRect();
-          if (r.top <= stage.clientHeight * 0.45 && r.bottom > 0) best = el;
-        });
-        if (best) { index = parseInt(best.dataset.page, 10); updateCounter(); }
-      }, { root: stage, rootMargin: "150% 0px", threshold: [0, 0.5] });
+      }, { root: stage, rootMargin: "150% 0px" });
       col.querySelectorAll("img").forEach(function (img) { observer.observe(img); });
       const target = col.children[index];
       if (target) target.scrollIntoView();
-      stage.addEventListener("scroll", onScroll, { passive: true });
     } else {
-      stage.removeEventListener("scroll", onScroll);
       const pages = viewOf(index);
       index = pages[0];
       const view = document.createElement("div");
-      view.className = "view" + (pages.length === 2 ? " two" : "");
+      view.className = "view";
       const order = settings.rtl ? pages.slice().reverse() : pages;
       order.forEach(function (i) { view.appendChild(makeImg(i, pages.length, false)); });
       stage.appendChild(view);
-      stage.scrollTop = 0;
-      stage.scrollLeft = settings.rtl ? stage.scrollWidth : 0;
+      size();
+      toStart();
       preload();
     }
     updateCounter();
     updateControls();
   }
 
-  let scrollTimer = null;
+  function toStart() {
+    stage.scrollTop = 0;
+    stage.scrollLeft = settings.rtl ? stage.scrollWidth : 0;
+  }
+
   function onScroll() {
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(function () {
-      if (observer) observer.takeRecords();
-      const imgs = stage.querySelectorAll(".column [data-page]");
-      for (const el of imgs) {
-        const r = el.getBoundingClientRect();
-        if (r.bottom > stage.clientHeight * 0.45) { index = parseInt(el.dataset.page, 10); break; }
+    if (settings.mode !== "scroll") return;
+    clearTimeout(onScroll.t);
+    onScroll.t = setTimeout(function () {
+      const line = stage.getBoundingClientRect().top + stage.clientHeight * 0.45;
+      for (const el of stage.querySelectorAll(".column [data-page]")) {
+        if (el.getBoundingClientRect().bottom > line) { index = parseInt(el.dataset.page, 10); break; }
       }
       updateCounter();
     }, 80);
   }
+  stage.addEventListener("scroll", onScroll, { passive: true });
 
   function preload() {
     const v = viewOf(nextStart());
     if (v[0] === index) return;
-    v.forEach(function (i) { new Image().src = pageUrl(i, v.length); });
+    v.forEach(function (i) {
+      const im = new Image();
+      im.onload = function () { learn(i, im); };
+      im.src = pageUrl(i, v.length);
+    });
   }
 
   function updateCounter() {
@@ -156,9 +222,100 @@
     dirBtn.textContent = settings.rtl ? "RTL" : "LTR";
     dirBtn.classList.toggle("on", settings.rtl);
     slider.style.direction = settings.rtl ? "rtl" : "ltr";
+    zoomLabel.textContent = Math.round(zoom * 100) + "%";
+    reader.classList.toggle("zoomed", zoom > 1.001);
   }
 
-  // ---- navigation ---------------------------------------------------------
+  // ---- zoom -------------------------------------------------------------------------
+  function setZoom(z, ax, ay) {
+    z = Math.min(ZMAX, Math.max(ZMIN, Math.round(z * 100) / 100));
+    if (Math.abs(z - zoom) < 0.001) return;
+    if (ax === undefined) { ax = stage.clientWidth / 2; ay = stage.clientHeight / 2; }
+    const fx = (stage.scrollLeft + ax) / Math.max(1, stage.scrollWidth);
+    const fy = (stage.scrollTop + ay) / Math.max(1, stage.scrollHeight);
+    zoom = z;
+    size();
+    stage.scrollLeft = fx * stage.scrollWidth - ax;
+    stage.scrollTop = fy * stage.scrollHeight - ay;
+    updateControls();
+    clearTimeout(setZoom.t);
+    setZoom.t = setTimeout(sharpen, 300);
+  }
+  function sharpen() {
+    // Swap in higher-resolution pages for the new zoom, without flicker.
+    stage.querySelectorAll("img[data-page]").forEach(function (img) {
+      if (!img.getAttribute("src")) {
+        if (img.dataset.src) img.dataset.src = pageUrl(parseInt(img.dataset.page, 10), 1);
+        return;
+      }
+      const perView = stage.querySelectorAll(".view img").length || 1;
+      const url = pageUrl(parseInt(img.dataset.page, 10), perView);
+      const have = parseInt((/w=(\d+)/.exec(img.src) || [0, 0])[1], 10);
+      const want = parseInt(/w=(\d+)/.exec(url)[1], 10);
+      if (want <= have) return;
+      const im = new Image();
+      im.onload = function () { img.dataset.upgrading = "1"; img.src = url; delete img.dataset.upgrading; };
+      im.src = url;
+    });
+  }
+  const zoomIn = (ax, ay) => setZoom(zoom * 1.25, ax, ay);
+  const zoomOut = (ax, ay) => setZoom(zoom / 1.25, ax, ay);
+  function point(ev) {
+    const r = stage.getBoundingClientRect();
+    return [ev.clientX - r.left, ev.clientY - r.top];
+  }
+
+  document.getElementById("zoomIn").addEventListener("click", function () { zoomIn(); });
+  document.getElementById("zoomOut").addEventListener("click", function () { zoomOut(); });
+  zoomLabel.addEventListener("click", function () { setZoom(1); });
+
+  stage.addEventListener("wheel", function (ev) {
+    if (!ev.ctrlKey) return;  // Ctrl + wheel, and trackpad pinch, zoom
+    ev.preventDefault();
+    const p = point(ev);
+    setZoom(zoom * Math.exp(-ev.deltaY * 0.0025), p[0], p[1]);
+  }, { passive: false });
+
+  // Pinch on touch screens.
+  let pinch = null;
+  function dist(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+  stage.addEventListener("touchstart", function (ev) {
+    if (ev.touches.length === 2) {
+      const r = stage.getBoundingClientRect();
+      pinch = {
+        d: dist(ev.touches), z: zoom,
+        x: (ev.touches[0].clientX + ev.touches[1].clientX) / 2 - r.left,
+        y: (ev.touches[0].clientY + ev.touches[1].clientY) / 2 - r.top,
+      };
+    }
+  }, { passive: true });
+  stage.addEventListener("touchmove", function (ev) {
+    if (!pinch || ev.touches.length !== 2) return;
+    ev.preventDefault();
+    setZoom(pinch.z * dist(ev.touches) / pinch.d, pinch.x, pinch.y);
+  }, { passive: false });
+  stage.addEventListener("touchend", function (ev) { if (ev.touches.length < 2) pinch = null; });
+
+  // Drag to move around a page that is bigger than the window.
+  let drag = null, dragged = false;
+  stage.addEventListener("mousedown", function (ev) {
+    if (ev.button !== 0) return;
+    const overflow = stage.scrollWidth > stage.clientWidth + 1 || stage.scrollHeight > stage.clientHeight + 1;
+    if (!overflow || settings.mode === "scroll" && zoom <= 1) return;
+    drag = { x: ev.clientX, y: ev.clientY, l: stage.scrollLeft, t: stage.scrollTop };
+    dragged = false;
+    ev.preventDefault();
+  });
+  window.addEventListener("mousemove", function (ev) {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) { dragged = true; reader.classList.add("dragging"); }
+    stage.scrollLeft = drag.l - dx;
+    stage.scrollTop = drag.t - dy;
+  });
+  window.addEventListener("mouseup", function () { drag = null; reader.classList.remove("dragging"); });
+
+  // ---- navigation ------------------------------------------------------------------
   function goTo(i) {
     index = Math.min(N - 1, Math.max(0, i));
     if (settings.mode === "scroll") {
@@ -177,6 +334,17 @@
   function backward() {
     if (settings.mode === "scroll") { stage.scrollBy({ top: -stage.clientHeight * 0.9, behavior: "smooth" }); return; }
     goTo(prevStart());
+  }
+  // Page Down / Space: scroll the rest of a big page first, then turn.
+  function pageDown() {
+    if (settings.mode !== "scroll" && stage.scrollTop + stage.clientHeight < stage.scrollHeight - 2) {
+      stage.scrollBy({ top: stage.clientHeight * 0.9, behavior: "smooth" });
+    } else forward();
+  }
+  function pageUp() {
+    if (settings.mode !== "scroll" && stage.scrollTop > 2) {
+      stage.scrollBy({ top: -stage.clientHeight * 0.9, behavior: "smooth" });
+    } else backward();
   }
   const left = () => (settings.rtl ? forward() : backward());
   const right = () => (settings.rtl ? backward() : forward());
@@ -198,14 +366,23 @@
   slider.addEventListener("input", function () { goTo(parseInt(slider.value, 10) - 1); });
 
   document.addEventListener("keydown", function (ev) {
-    if (ev.target === fitSel || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (ev.target === fitSel || ev.altKey || ev.metaKey) return;
     const k = ev.key;
-    if (k === "ArrowRight") { right(); }
+    if (ev.ctrlKey) {
+      if (k === "+" || k === "=") zoomIn();
+      else if (k === "-") zoomOut();
+      else if (k === "0") setZoom(1);
+      else return;
+    }
+    else if (k === "ArrowRight") { right(); }
     else if (k === "ArrowLeft") { left(); }
-    else if (k === "PageDown" || (k === " " && settings.mode !== "scroll")) { forward(); }
-    else if (k === "PageUp") { backward(); }
+    else if (k === "PageDown" || k === " ") { pageDown(); }
+    else if (k === "PageUp") { pageUp(); }
     else if (k === "Home") { goTo(0); }
     else if (k === "End") { goTo(N - 1); }
+    else if (k === "+" || k === "=") { zoomIn(); }
+    else if (k === "-" || k === "_") { zoomOut(); }
+    else if (k === "0") { setZoom(1); }
     else if (k === "1") { setMode("single"); }
     else if (k === "2") { setMode("spread"); }
     else if (k === "3") { setMode("scroll"); }
@@ -221,13 +398,24 @@
     poke();
   });
 
+  // A click waits briefly in case it is the first half of a double-click.
+  let clickTimer = null;
   stage.addEventListener("click", function (ev) {
+    if (dragged) { dragged = false; return; }
     const x = ev.clientX / window.innerWidth;
-    if (settings.mode === "scroll" || (x > 1 / 3 && x < 2 / 3)) {
-      reader.classList.toggle("hide-ui");
-      return;
-    }
-    if (x <= 1 / 3) left(); else right();
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(function () {
+      if (settings.mode === "scroll" || zoom > 1.001 || (x > 1 / 3 && x < 2 / 3)) {
+        reader.classList.toggle("hide-ui");
+        return;
+      }
+      if (x <= 1 / 3) left(); else right();
+    }, 230);
+  });
+  stage.addEventListener("dblclick", function (ev) {
+    clearTimeout(clickTimer);
+    const p = point(ev);
+    if (zoom > 1.001) setZoom(1, p[0], p[1]); else setZoom(2, p[0], p[1]);
   });
 
   // Controls fade out while reading and come back on mouse movement.
@@ -237,12 +425,12 @@
     clearTimeout(idle);
     idle = setTimeout(function () { reader.classList.add("hide-ui"); }, 3000);
   }
-  document.addEventListener("mousemove", poke, { passive: true });
+  document.addEventListener("mousemove", function () { if (!drag) poke(); }, { passive: true });
 
   let resizeTimer = null;
   window.addEventListener("resize", function () {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(render, 250);
+    resizeTimer = setTimeout(function () { size(); sharpen(); }, 200);
   });
 
   render();

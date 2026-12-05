@@ -4,13 +4,52 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.8] - 2026-12-05
+
+### Added
+- **Issue details pop-up:** clicking an issue cover opens its details over
+  the grid instead of a new page. Close with the X, Esc, a click outside or
+  the browser's Back button, and you stay where you were. ‹ › buttons and
+  the arrow keys step through the issues on the page. The address holds
+  `?item=<id>`, so refreshing or sharing the link reopens it.
+- The reader's ← button (and Esc) return to where the issue was opened, with
+  its pop-up open. The full issue page (direct links) has a **Back to
+  <folder>** button.
+- **Zoom in the reader:** − / + buttons and the zoom level (click to reset),
+  the `+` `-` `0` keys, Ctrl + mouse wheel or trackpad pinch, double-click
+  or double-tap a spot, pinch on touch screens. Zoomed pages are fetched at a
+  higher resolution (up to 4000 px wide) so small text stays sharp. The zoom
+  stays as you turn pages; each page starts at its top corner.
+- **Scroll bars** in the reader whenever the page is bigger than the window,
+  and drag-to-move on a zoomed page. Page Down and Space scroll the rest of a
+  big page before turning.
+- **Sort by issue number:** lists of issues default to issue number when the
+  files have numbers that don't repeat, otherwise release date (oldest
+  first). Grids of titles, folders and years default to release date, newest
+  first. New sorts: Issue number; Release date, oldest first.
+- **Sort choice remembered** in the browser, per library, view and kind of
+  page.
+
+### Changed
+- View descriptions on Admin → Libraries, the tab tooltips and the docs are
+  written in plain English, without comparisons to other apps.
+- Examples use *Time* magazine.
+
+### Fixed
+- **Wide pages in Spread mode:** a double-page scan (wider than tall) now
+  shows on its own instead of being paired, so two wide pages no longer run
+  off the screen. The pages after it are re-paired.
+- On Fit height, a two-page spread that is wider than the window shrinks to
+  fit instead of running off the side.
+- Wide pages were fetched at a portrait page's width and looked blurry.
+
 ## [0.1.7] - 2026-12-05
 
 ### Added
 - **Browse views**, chosen per library by an admin. Readers switch between
   the views that are on with tabs above the covers:
   - **Folders** (default): the folders exactly as they are on disk, like
-    Ubooquity. Playboy → 2020 → issues, with breadcrumbs back up each level.
+    Ubooquity. Time → 2020 → issues, with breadcrumbs back up each level.
     A folder uses `folder.jpg`, `folder.png`, `cover.jpg`, `cover.png`,
     `poster.jpg` or `poster.png` from inside it as its cover if there is one,
     otherwise the newest issue's cover.

@@ -32,8 +32,9 @@ from glossbox.formats.pdf import render_pdf_page
 log = logging.getLogger(__name__)
 
 # Widths the reader may ask for. Requests are rounded up to one of these so
-# the cache gets hits instead of one file per exact window size.
-WIDTHS = (480, 720, 960, 1280, 1600, 2000, 2560)
+# the cache gets hits instead of one file per exact window size. The larger
+# ones are for zooming in; reader.js uses the same list.
+WIDTHS = (480, 720, 960, 1280, 1600, 2000, 2560, 3200, 4000)
 MAX_PAGE_BYTES = 128 * 1024 * 1024
 PREFETCH = 4  # libarchive reads sequentially, so fetch a few pages per pass
 JPEG_QUALITY = 85

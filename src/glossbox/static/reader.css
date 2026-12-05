@@ -36,11 +36,49 @@ body { font: 14px/1.4 Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-
 .rbtn.on { background: #4d8df6; border-color: #4d8df6; color: #fff; }
 #slider { width: 100%; accent-color: #4d8df6; }
 
-#stage { position: absolute; inset: 0; outline: none; }
+#stage {
+  position: absolute; inset: 0; outline: none; overflow: auto;
+  display: flex; touch-action: pan-x pan-y;
+  scrollbar-color: #3a4558 #0b0d12;
+}
+#stage::-webkit-scrollbar { width: 12px; height: 12px; }
+#stage::-webkit-scrollbar-track { background: #0b0d12; }
+#stage::-webkit-scrollbar-thumb { background: #3a4558; border-radius: 6px; border: 3px solid #0b0d12; }
+#stage::-webkit-scrollbar-corner { background: #0b0d12; }
+#reader.zoomed #stage { cursor: grab; }
+#reader.dragging #stage { cursor: grabbing; }
 
-/* single / spread: one "view" centred on screen */
-.view { min-height: 100%; display: flex; justify-content: center; align-items: center; gap: 0; }
+/* single / spread: reader.js sets the view's size from the fit and zoom;
+   margin:auto centres it and still lets it scroll when bigger than the window */
+.view { margin: auto; flex: none; display: flex; justify-content: center; align-items: center; }
 .view img, .view .missing { display: block; user-select: none; -webkit-user-drag: none; }
+
+.view.fit-contain img { width: 100%; height: 100%; object-fit: contain; }
+.view.fit-contain.two img { width: 50%; }
+/* the two pages of a spread meet in the middle */
+.view.two img:first-child { object-position: right center; }
+.view.two img:last-child { object-position: left center; }
+
+.view.fit-width img { width: 100%; height: auto; }
+.view.fit-width.two img { width: 50%; }
+
+.view.fit-height img { height: 100%; width: auto; }
+
+/* vertical scroll: every page in one column; --z is the zoom */
+#stage.scroll { display: block; --z: 1; }
+.column {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 64px 0 80px; width: max-content; min-width: 100%;
+}
+.column img, .column .missing { display: block; height: auto; }
+.column img:not([src]) { aspect-ratio: 2 / 3; background: #141925; }
+#stage.scroll.fit-contain .column img { height: calc((100vh - 8px) * var(--z)); width: auto; }
+#stage.scroll.fit-contain .column img:not([src]) { width: calc((100vh - 8px) * var(--z) * 2 / 3); }
+#stage.scroll.fit-width .column img { width: calc(100vw * var(--z) - 12px); }
+#stage.scroll.fit-height .column img { height: calc(100vh * var(--z)); width: auto; }
+#stage.scroll.fit-height .column img:not([src]) { width: calc(100vh * var(--z) * 2 / 3); }
+
+.missing { display: block; user-select: none; -webkit-user-drag: none; }
 
 #stage.fit-contain { overflow: hidden; }
 #stage.fit-contain .view { height: 100%; }

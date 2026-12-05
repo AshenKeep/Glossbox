@@ -138,7 +138,7 @@ def test_pick_width():
     assert pages.pick_width(None) == 1600
     assert pages.pick_width(1) == 480
     assert pages.pick_width(1281) == 1600
-    assert pages.pick_width(99999) == 2560
+    assert pages.pick_width(99999) == 4000
 
 
 def test_small_jpeg_passed_through():

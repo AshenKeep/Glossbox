@@ -37,6 +37,11 @@ def render(item: dict, page_count: int, back_url: str) -> str:
       <button class=rbtn data-mode=spread title="Two-page spread (2)">Spread</button>
       <button class=rbtn data-mode=scroll title="Vertical scroll (3)">Scroll</button>
     </div>
+    <div class=group role=group aria-label=Zoom>
+      <button class=rbtn id=zoomOut title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+      <button class=rbtn id=zoomLabel title="Reset zoom (0)">100%</button>
+      <button class=rbtn id=zoomIn title="Zoom in (+)" aria-label="Zoom in">+</button>
+    </div>
     <select id=fit title="Fit (F)">
       <option value=contain>Fit screen</option>
       <option value=width>Fit width</option>

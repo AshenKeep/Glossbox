@@ -294,3 +294,30 @@ pre.log .e { color: var(--danger); font-weight: 600; }
 .check { display: inline-flex; align-items: center; gap: .5rem; cursor: pointer; white-space: nowrap; }
 .center { text-align: center; }
 .view-form .table td, .view-form .table th { vertical-align: middle; }
+
+/* ---- issue details pop-up ---- */
+html.modal-open { overflow: hidden; }
+.modal {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  padding: 2rem 1rem; background: rgba(5, 8, 14, .62); backdrop-filter: blur(3px);
+}
+.modal[hidden] { display: none; }
+.modal-box {
+  width: min(1040px, 100%); max-height: 100%; overflow: auto;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .45);
+}
+.modal-bar {
+  position: sticky; top: 0; z-index: 1; display: flex; gap: .4rem; align-items: center;
+  padding: .55rem .75rem; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.modal-bar .icon-btn { font-size: 1.15rem; line-height: 1; min-width: 2.2rem; }
+.modal-bar .icon-btn:disabled { opacity: .35; cursor: default; }
+.modal-body { padding: 1.25rem; }
+.modal-body .detail { margin: 0; }
+.modal-loading { padding: 3rem; text-align: center; }
+@media (max-width: 720px) {
+  .modal { padding: 0; }
+  .modal-box { border-radius: 0; height: 100%; }
+  .modal-body .big-cover { max-width: 55%; max-height: 42vh; object-fit: contain; display: block; margin: 0 auto; }
+}

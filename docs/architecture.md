@@ -93,9 +93,18 @@ The `meta_source` column records where an item's metadata came from
   and similar), remembered for 10 minutes.
 - Per-library view settings are stored in the `settings` table as
   `library.<id>.views` (JSON), so they are included in backups.
-- The last library and each library's last view are kept in browser
-  cookies (`glossbox_library`, `glossbox_view_<id>`). With logins they will
-  move to the user's account.
+- The last library, each library's last view and the sort picked for each
+  library, view and kind of page (grid of groups or list of issues) are kept
+  in browser cookies (`glossbox_library`, `glossbox_view_<id>`,
+  `glossbox_sort_<id>_<view>_<groups|issues>`). With logins they will move to
+  the user's account.
+- Issue lists default to issue number only when the numbers don't repeat.
+  Magazines named `03 - Time 2020-03` get issue "03" from the file name every
+  year, so across years they fall back to release date.
+- Clicking an issue opens `/item/<id>/panel` in a pop-up (`static/app.js`)
+  and adds `?item=<id>` to the address with `history.pushState`, so Back
+  closes it and the link reopens it. The full `/item/<id>` page remains for
+  direct links.
 
 ## The web reader
 
@@ -113,6 +122,10 @@ The `meta_source` column records where an item's metadata came from
   `GLOSSBOX_PAGE_CACHE_MB`, the least recently used pages are deleted.
 - Only one request at a time prepares pages for the same item, so a fast
   page-turner doesn't start several reads of the same archive.
+- In spreads, the reader notes which pages are wider than tall as they load
+  and shows those on their own, re-pairing the pages after them.
+- Zoom multiplies the size the fit mode gives; the page is then re-fetched at
+  the next larger width (up to 4000 px) so text stays sharp.
 - The reader itself is plain JavaScript with no build step. It keeps only
   display preferences (mode, fit, direction) in the browser. Saving the
   reading position needs logins, so it comes with them.
