@@ -38,7 +38,7 @@ def render(
     errors: list[dict],
     backup_note: str = "",
 ) -> str:
-    del version
+    version = e(version)
     runs = {s["library"]: s for s in last_scans}
     active = {p["library"]: p for p in scans}
     lib_rows = []
@@ -118,6 +118,7 @@ def render(
     </div>
   </div>
   <div id=scans class=stack style="margin-bottom:1rem"></div>
+  <section id=matcher-mini class=card style="margin-bottom:1rem" hidden></section>
   <div class="alert info">Read-only for now, and there is no login yet, so keep Glossbox on a
   trusted network. Times are shown in {e(zone_name())}. {backup_note}</div>
 
@@ -147,6 +148,7 @@ def render(
         else "<p class=muted>None.</p>"
     }
 
+<script src="/static/metadata.js?v={version}" defer></script>
 <script>
 const MODES = {{ 'normal': 'Scanning', 'full': 'Full rescan of', 'retry-failed': 'Retrying failed files in' }};
 const START = {json.dumps(scans)};

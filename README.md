@@ -146,8 +146,9 @@ will also handle downloads, to replace Pressarr.
   - **Libraries** (`/admin/libraries`): which browse views each library offers
     and which one opens first.
   - **Metadata** (`/admin/metadata`): which online sources are set up, per
-    library automatic matching and `.xml` files, the matcher's progress, the
-    review list and recent matches (with Undo).
+    library automatic matching and `.xml` files, the live matcher panel
+    (progress, site countdowns, recent activity, up next), the review list and
+    recent matches (with Undo).
   - **Logs** and **Backups** pages, and the API docs.
 - When an archive's cover page is damaged, the next pages are tried and the
   item gets a warning instead of an error.
@@ -270,7 +271,7 @@ explanation.
 | `GLOSSBOX_METRON_USERNAME` / `GLOSSBOX_METRON_PASSWORD` | *(empty)* | Your free Metron account. Needed for Metron |
 | `GLOSSBOX_COMICVINE_API_KEY` | *(empty)* | Your free Comic Vine API key. Needed for Comic Vine |
 | `GLOSSBOX_GCD_USERNAME` / `GLOSSBOX_GCD_PASSWORD` | *(empty)* | Optional Grand Comics Database login (raises its hourly limit) |
-| `GLOSSBOX_GOOGLE_BOOKS_API_KEY` | *(empty)* | Optional Google Books API key (raises its daily quota) |
+| `GLOSSBOX_GOOGLE_BOOKS_API_KEY` | *(empty)* | Google Books API key. Needed for Google Books (without one it refuses almost every request) |
 
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
@@ -290,7 +291,7 @@ the sort options and filters.
 | [Grand Comics Database](https://www.comics.org) | comic issues | nothing; a login raises the limit | an hourly limit; Glossbox sends at most one request every 2 seconds |
 | [Wikidata](https://www.wikidata.org) | magazine and comic **titles** | nothing | one request a second |
 | [Internet Archive](https://archive.org) | magazine issues it has scanned (mostly older ones) | nothing | one request a second |
-| [Google Books](https://books.google.com) | the older magazines it holds | nothing; a key raises the quota | one request a second |
+| [Google Books](https://books.google.com) | the older magazines it holds | a free API key | one request a second |
 
 There is no open database that lists every issue of current magazines.
 Wikidata gives title-level facts (publisher, ISSN, country, language,
@@ -327,8 +328,22 @@ automatically, because every file is "new" then; press **Match unmatched
 now** on Admin → Metadata to work through a library on purpose. Because each
 site limits requests, a big library takes a while: each comic needs two
 requests (search, then details), so Metron alone manages about 500 comics an
-hour and about 2,000 a day. The matcher waits on its own when a
-site says to slow down, and pauses while a backup is restored.
+hour and about 2,000 a day. The matcher pauses while a backup is restored.
+
+**When a site says "too many requests"**, Glossbox leaves that site alone for
+as long as the site asks, or else 1 minute, then 2, 4, 8... up to 6 hours if
+it keeps refusing (a request that works starts the count again). The log says
+so once, not on every try. Meanwhile the other sites are still asked; a file
+that only that site could settle is parked with what was found so far and
+tried again when the site is back, and the rest of the queue keeps moving.
+
+**Watching it work:** the **Matcher** panel on Admin → Metadata updates every
+few seconds: what it is doing now and which site it is asking, a progress bar
+with time left, every site's state (ready, or paused with a countdown and the
+reason) and how many requests it has used against its limits, the recent
+activity (matched, to review, no match, parked), and the next files in the
+queue with when each will be tried. Admin → Status shows a short version
+while there is work queued.
 
 **What is kept:** the database is the main store. The details you chose stay
 on top of what the file says, even when a scan re-reads the file later.
@@ -459,6 +474,7 @@ user that can write to that share only.
 | PUT | `/api/v1/libraries/{id}/metadata/settings` | JSON `{"auto": true, "sidecar": false}` |
 | POST | `/api/v1/metadata/queue/clear` | JSON `{"status": "none"}` (or `error`, `skipped`): clear those entries |
 | GET | `/api/v1/metadata` | Sources (ready or what is missing, never the values), queue counts, matcher state |
+| GET | `/api/v1/metadata/status` | Live matcher status: progress and time left, each site's pause and request use, recent activity, next files |
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |

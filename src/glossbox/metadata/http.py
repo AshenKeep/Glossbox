@@ -38,9 +38,14 @@ class RateLimited(SourceError):
         self.retry_after = retry_after
 
 
+BACKOFF_START = 60.0  # first pause when a site says "too many requests" without saying how long
+BACKOFF_MAX = 6 * 3600.0  # never pause a site longer than this in one go
+
+
 @dataclass
 class Pace:
-    """Keeps requests to one source within its limits.
+    """Keeps requests to one source within its limits, and remembers when a
+    source has asked Glossbox to stop for a while.
 
     min_interval: seconds between requests.
     per_window: (count, seconds) limits, e.g. ((20, 60), (5000, 86400)).
@@ -48,38 +53,98 @@ class Pace:
 
     min_interval: float = 1.0
     per_window: tuple[tuple[int, float], ...] = ()
+    label: str = "source"
     _last: float = 0.0
     _history: deque = field(default_factory=lambda: deque(maxlen=20000))
-    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _lock: threading.Lock = field(default_factory=threading.RLock)
     blocked_until: float = 0.0
+    reason: str = ""
+    strikes: int = 0  # refusals in a row; each one doubles the pause
+
+    def remaining(self) -> float:
+        """Seconds until this source may be used again (0 = now)."""
+        return max(0.0, self.blocked_until - time.monotonic())
 
     def wait(self) -> None:
         with self._lock:
             now = time.monotonic()
             if now < self.blocked_until:
                 raise RateLimited(
-                    "this source asked Glossbox to wait; try again in "
-                    f"{int(self.blocked_until - now) + 1} s",
+                    f"{self.label} is paused for {int(self.blocked_until - now) + 1} s: "
+                    f"{self.reason}",
                     self.blocked_until - now,
                 )
             for count, seconds in self.per_window:
                 recent = [t for t in self._history if now - t < seconds]
                 if len(recent) >= count:
-                    retry = seconds - (now - recent[0])
-                    raise RateLimited(
-                        f"Glossbox's own limit for this source is {count} requests per "
-                        f"{int(seconds)} s; try again in {int(retry) + 1} s",
-                        retry,
+                    retry = seconds - (now - recent[0]) + 1
+                    self._block(
+                        retry, f"used its {count:,} requests per {_window(seconds)}", quiet=True
                     )
+                    raise RateLimited(f"{self.label}: {self.reason}", retry)
             delay = self.min_interval - (now - self._last)
             if delay > 0:
                 time.sleep(delay)
             self._last = time.monotonic()
             self._history.append(self._last)
 
-    def block_for(self, seconds: float) -> None:
+    def limited(self, retry_after: float | None) -> float:
+        """The site refused a request. Pause it and return the pause in seconds:
+        what the site asked for, else 1, 2, 4... minutes, up to 6 hours."""
         with self._lock:
-            self.blocked_until = max(self.blocked_until, time.monotonic() + seconds)
+            if retry_after:
+                seconds = retry_after
+            else:
+                seconds = min(BACKOFF_MAX, BACKOFF_START * (2**self.strikes))
+            self.strikes += 1
+            self._block(seconds, "the site said too many requests")
+            return seconds
+
+    def ok(self) -> None:
+        """A request worked: the next refusal starts the back-off again."""
+        self.strikes = 0
+
+    def block_for(self, seconds: float, reason: str = "asked to wait") -> None:
+        with self._lock:
+            self._block(seconds, reason)
+
+    def _block(self, seconds: float, reason: str, quiet: bool = False) -> None:
+        now = time.monotonic()
+        already = now < self.blocked_until
+        self.blocked_until = max(self.blocked_until, now + seconds)
+        self.reason = reason
+        if not already and not quiet:
+            log.info(
+                "%s %s; Glossbox leaves it alone for %s", self.label, reason, _duration(seconds)
+            )
+
+    def usage(self) -> list[dict]:
+        """Requests used in each limit window, for the status page."""
+        now = time.monotonic()
+        windows = self.per_window or ((0, 3600.0),)
+        with self._lock:
+            history = list(self._history)
+        return [
+            {
+                "used": sum(1 for t in history if now - t < seconds),
+                "limit": count or None,
+                "window": _window(seconds),
+            }
+            for count, seconds in windows
+        ]
+
+
+def _window(seconds: float) -> str:
+    return {60.0: "minute", 3600.0: "hour", 86400.0: "day"}.get(float(seconds), f"{int(seconds)} s")
+
+
+def _duration(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 120:
+        return f"{seconds} s"
+    if seconds < 7200:
+        return f"{seconds // 60} min"
+    return f"{seconds // 3600} h {seconds % 3600 // 60:02d} min"
 
 
 def get_json(
@@ -130,6 +195,8 @@ def get_json(
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
         raise SourceError(f"could not reach {source}: {reason}") from None
+    if pace:
+        pace.ok()
     try:
         return json.loads(body)
     except ValueError:

@@ -4,6 +4,34 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] - 2026-12-06
+
+### Fixed
+- **The metadata matcher stalled when one site refused requests.** With no
+  Google Books key, Google refused every request, and the matcher retried the
+  same magazine every minute for over a day, so nothing else in the queue
+  moved (and the log filled with 1,400 identical lines a day). Now a site that
+  refuses is paused on its own and skipped; the other sites are still asked;
+  a file only that site could settle is parked until the site is back, with
+  the results found so far kept; and the rest of the queue keeps moving.
+- **Proper back-off:** a refusing site is left alone for as long as it asks,
+  or 1, 2, 4, 8... minutes up to 6 hours if it keeps refusing. Logged once per
+  pause instead of every minute.
+
+### Added
+- **Live matcher panel** on Admin → Metadata: what it is doing and which site
+  it is asking, a progress bar with time left, each site's state (ready, or
+  paused with a live countdown and the reason) and its requests used against
+  its limits, recent activity (matched, to review, no match, parked), and the
+  next files with when each will be tried. A short version shows on Admin →
+  Status while work is queued. Data at `GET /api/v1/metadata/status`.
+
+### Changed
+- **Google Books needs `GLOSSBOX_GOOGLE_BOOKS_API_KEY`.** Without a key Google
+  shares one tiny quota between everyone, so it was almost never usable.
+  Admin → Metadata shows it as needing the key.
+- Database migration v5 (two new columns on the matching queue).
+
 ## [0.2.1] - 2026-12-05
 
 ### Added

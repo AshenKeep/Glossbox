@@ -147,6 +147,14 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX match_queue_status ON match_queue (status);
     """,
+    # v5: a queued file can wait for a site's cool-down without holding up the
+    # rest. next_try = not before this time; tried = sites already asked, so
+    # their results (kept in candidates) aren't fetched twice.
+    """
+    ALTER TABLE match_queue ADD COLUMN next_try TEXT;
+    ALTER TABLE match_queue ADD COLUMN tried TEXT;
+    CREATE INDEX match_queue_next ON match_queue (status, next_try);
+    """,
 ]
 
 

@@ -403,3 +403,14 @@ html.modal-open { overflow: hidden; }
   .meta-links tr { display: grid; grid-template-columns: 1fr auto; gap: .2rem .6rem; padding: .5rem 0; }
   .meta-links td { padding: 0 !important; border: 0 !important; }
 }
+
+/* Live metadata matcher */
+.matcher-line { display: flex; gap: .8rem; align-items: baseline; flex-wrap: wrap; margin-bottom: .45rem; }
+.matcher-sites td { vertical-align: top; }
+.matcher-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+.matcher-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; font-size: .9rem; }
+.matcher-list li { overflow-wrap: anywhere; }
+.section-label { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--muted); margin-bottom: .4rem; }
+.countdown { font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) { .matcher-cols { grid-template-columns: 1fr; } }

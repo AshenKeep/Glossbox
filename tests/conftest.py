@@ -115,3 +115,23 @@ def settings(tmp_path: Path, library: Path) -> Settings:
         cover_width=200,
         log_dir=tmp_path / "logs",
     )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_metadata_pacing():
+    """Each metadata source keeps its request pacing on the class; start every
+    test with no pauses or history left over from another test."""
+    from glossbox.metadata.service import SOURCE_CLASSES
+
+    def reset():
+        for cls in SOURCE_CLASSES:
+            for pace in [cls.pace, *getattr(cls, "resource_paces", {}).values()]:
+                pace.blocked_until = 0.0
+                pace.strikes = 0
+                pace._history.clear()
+            if hasattr(cls, "resource_paces"):
+                cls.resource_paces.clear()
+
+    reset()
+    yield
+    reset()

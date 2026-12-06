@@ -127,6 +127,22 @@ class Source:
         """Names of .env settings that are needed but empty."""
         return []
 
+    def paces(self) -> list[Pace]:
+        return [self.pace]
+
+    def cooldown(self) -> float:
+        """Seconds until this source can be asked again (0 = now)."""
+        return max((p.remaining() for p in self.paces()), default=0.0)
+
+    def pace_status(self) -> dict:
+        paces = self.paces()
+        cooling = [p for p in paces if p.remaining() > 0]
+        return {
+            "cooling_seconds": round(self.cooldown()),
+            "reason": cooling[0].reason if cooling else "",
+            "usage": [u | {"what": p.label} for p in paces for u in p.usage()],
+        }
+
     @property
     def ready(self) -> bool:
         return not self.missing()

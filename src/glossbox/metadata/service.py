@@ -10,7 +10,9 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from glossbox import db
@@ -47,7 +49,12 @@ AUTO_ORDER = {
 }
 MAX_REVIEW_CANDIDATES = 8
 MIN_REVIEW_SCORE = 50  # weaker results aren't worth showing in the review list
-MAX_RATE_WAIT = 3600  # seconds the matcher will sleep for a rate limit before re-checking
+ACTIVITY_SIZE = 40  # entries kept for the "recent activity" list
+
+
+def _iso(seconds_from_now: float = 0.0) -> str:
+    when = datetime.now(UTC) + timedelta(seconds=seconds_from_now)
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def query_for(item: dict) -> Query:
@@ -78,7 +85,15 @@ class Metadata:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._series_cache: dict[tuple[str, str], dict[str, str]] = {}
-        self.state: dict = {"status": "idle", "current": None, "waiting_until": None, "error": None}
+        self.state: dict = {
+            "status": "idle",
+            "current": None,
+            "source": None,
+            "waiting_until": None,
+            "error": None,
+        }
+        self.activity: deque = deque(maxlen=ACTIVITY_SIZE)
+        self.run: dict = self._new_run()
 
     # -- sources --------------------------------------------------------------
 
@@ -365,19 +380,37 @@ class Metadata:
         conn = self._conn()
         try:
             row = conn.execute(
-                "SELECT q.item_id, q.pin_source, q.pin_series, i.*, l.kind AS lib_kind "
+                "SELECT q.item_id, q.pin_source, q.pin_series, q.tried, "
+                "q.candidates AS saved_candidates, i.*, l.kind AS lib_kind "
                 "FROM match_queue q JOIN items i ON i.id = q.item_id "
                 "JOIN libraries l ON l.id = i.library_id "
-                "WHERE q.status = 'pending' ORDER BY q.updated_at, q.item_id LIMIT 1"
+                "WHERE q.status = 'pending' AND (q.next_try IS NULL OR q.next_try <= ?) "
+                "ORDER BY q.next_try IS NOT NULL, q.updated_at, q.item_id LIMIT 1",
+                (_iso(),),
             ).fetchone()
             return dict(row) if row else None
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _new_run() -> dict:
+        return {"started": time.time(), "done": 0, "matched": 0, "review": 0, "none": 0, "error": 0}
+
+    def _earliest_retry(self) -> str | None:
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT MIN(next_try) FROM match_queue "
+                "WHERE status = 'pending' AND next_try IS NOT NULL"
+            ).fetchone()
+            return row[0] if row else None
         finally:
             conn.close()
 
     def _run(self) -> None:
         while not self._stop.is_set():
             if self.is_paused():  # a backup restore is running
-                self.state.update(status="paused", current=None)
+                self.state.update(status="paused", current=None, source=None)
                 self._stop.wait(10)
                 continue
             item = None
@@ -386,31 +419,92 @@ class Metadata:
             except Exception:  # noqa: BLE001
                 log.exception("Metadata matcher could not read its queue")
             if item is None:
-                self.state.update(status="idle", current=None, waiting_until=None)
-                self._wake.wait(60)
+                retry = None
+                try:
+                    retry = self._earliest_retry()
+                except Exception:  # noqa: BLE001
+                    log.exception("Metadata matcher could not read its queue")
+                if retry:
+                    # Everything left is waiting for a site to allow requests again.
+                    when = datetime.strptime(retry, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                    wait = max(1.0, (when - datetime.now(UTC)).total_seconds())
+                    self.state.update(
+                        status="waiting", current=None, source=None, waiting_until=when.timestamp()
+                    )
+                    self._wake.wait(min(wait, 60))
+                else:
+                    self.state.update(status="idle", current=None, source=None, waiting_until=None)
+                    self._wake.wait(60)
                 self._wake.clear()
                 continue
-            self.state.update(status="working", current=item["rel_path"], error=None)
+            if self.state.get("status") == "idle":
+                self.run = self._new_run()
+            self.state.update(
+                status="working", current=item["rel_path"], waiting_until=None, error=None
+            )
             try:
-                self.process(item)
-            except RateLimited as exc:
-                wait = min(MAX_RATE_WAIT, max(5.0, exc.retry_after or 60.0))
-                self.state.update(
-                    status="waiting", waiting_until=time.time() + wait, error=str(exc)
-                )
-                log.info("Metadata matcher waiting %ds: %s", wait, exc)
-                self._stop.wait(wait)
-                self.state.update(waiting_until=None)
+                outcome = self.process(item)
             except Exception as exc:  # noqa: BLE001 - keep the matcher alive
                 log.warning("Metadata match failed for %s: %s", item.get("rel_path"), exc)
                 self._mark(item["item_id"], "error", note=str(exc))
+                self._record(item, "error", note=str(exc))
+                continue
+            if outcome == "waiting":
+                self._stop.wait(0.2)  # let other files have a turn
+
+    def _record(
+        self,
+        item: dict,
+        outcome: str,
+        source: str | None = None,
+        note: str | None = None,
+        score=None,
+    ):
+        """Remember what happened, for the recent activity list."""
+        self.activity.appendleft(
+            {
+                "at": time.time(),
+                "item_id": item.get("item_id"),
+                "rel_path": item.get("rel_path"),
+                "outcome": outcome,
+                "source": source,
+                "score": score,
+                "note": note,
+            }
+        )
+        if outcome in ("matched", "review", "none", "error"):
+            self.run["done"] += 1
+            self.run[outcome] += 1
+
+    def _defer(
+        self, item: dict, seconds: float, pool: list[Candidate], tried: set[str], note: str
+    ) -> None:
+        """Park a file until a site that is cooling down can be asked again."""
+        conn = self._conn()
+        try:
+            conn.execute(
+                "UPDATE match_queue SET status = 'pending', next_try = ?, tried = ?, "
+                "candidates = ?, note = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') "
+                "WHERE item_id = ?",
+                (
+                    _iso(seconds),
+                    json.dumps(sorted(tried)),
+                    json.dumps([c.to_dict() for c in pool]) if pool else None,
+                    note,
+                    item["item_id"],
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     def _mark(self, item_id: int, status: str, candidates=None, note: str | None = None) -> None:
         conn = self._conn()
         try:
             conn.execute(
-                "UPDATE match_queue SET status = ?, candidates = ?, note = ?, "
-                "updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE item_id = ?",
+                "UPDATE match_queue SET status = ?, candidates = ?, note = ?, next_try = NULL, "
+                "tried = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') "
+                "WHERE item_id = ?",
                 (status, json.dumps(candidates) if candidates else None, note, item_id),
             )
             conn.commit()
@@ -418,44 +512,78 @@ class Metadata:
             conn.close()
 
     def process(self, item: dict) -> str:
-        """Match one queued item. Returns the outcome: matched, review, none."""
+        """Match one queued item. Returns matched, review, none or waiting.
+
+        A site that is cooling down is skipped, not waited for: the other sites
+        are still asked, and if none gives a certain match the file is parked
+        until that site is back (the rest of the queue keeps moving)."""
         item_id = item["item_id"]
         if item.get("pin_source") and item.get("pin_series"):
             return self._process_pinned(item)
         query = query_for(item)
         if not (query.series or query.title):
             self._mark(item_id, "none", note="no series or title to search for")
+            self._record(item, "none", note="no series or title to search for")
             return "none"
         order = AUTO_ORDER.get(item["lib_kind"], ())
         sources = [self.sources[n] for n in order if n in self.sources and self.sources[n].ready]
         if not sources:
-            self._mark(item_id, "error", note="no metadata source is set up for this library")
+            note = "no metadata source is set up for this kind of library"
+            self._mark(item_id, "error", note=note)
+            self._record(item, "error", note=note)
             return "none"
-        pool: list[Candidate] = []
+        tried: set[str] = set(_load(item.get("tried"), []))
+        pool: list[Candidate] = [
+            Candidate.from_dict(c) for c in _load(item.get("saved_candidates"), [])
+        ]
         errors: list[str] = []
+        waits: dict[str, float] = {}
         for source in sources:
+            if source.name in tried:
+                continue
+            if source.cooldown() > 0:
+                waits[source.label] = source.cooldown()
+                continue
+            self.state["source"] = source.label
             try:
                 ranked = rank(query, source.search(query))
-            except RateLimited:
-                raise
+            except RateLimited as exc:
+                waits[source.label] = source.cooldown() or exc.retry_after or 60.0
+                continue
             except SourceError as exc:
                 errors.append(str(exc))
+                tried.add(source.name)
                 continue
+            tried.add(source.name)
             best = certain(ranked)
             if best is not None:
-                self._apply_record(item_id, source, best.source_id, "auto", best.score)
+                try:
+                    self._apply_record(item_id, source, best.source_id, "auto", best.score)
+                except RateLimited as exc:
+                    tried.discard(source.name)  # ask again once it is back
+                    waits[source.label] = source.cooldown() or exc.retry_after or 60.0
+                    continue
+                self._record(item, "matched", source.label, score=best.score)
                 return "matched"
             pool.extend(c for c in ranked[:4] if c.score >= MIN_REVIEW_SCORE)
+        self.state["source"] = None
+        if waits:
+            name, seconds = min(waits.items(), key=lambda kv: kv[1])
+            note = f"waiting for {name}"
+            self._defer(item, seconds, pool, tried, note)
+            self._record(item, "waiting", name, note=f"back in {int(seconds) + 1} s")
+            return "waiting"
         pool.sort(key=lambda c: c.score, reverse=True)
+        note = "; ".join(errors) or None
         if pool:
             self._mark(
-                item_id,
-                "review",
-                [c.to_dict() for c in pool[:MAX_REVIEW_CANDIDATES]],
-                note="; ".join(errors) or None,
+                item_id, "review", [c.to_dict() for c in pool[:MAX_REVIEW_CANDIDATES]], note=note
             )
+            self._record(item, "review", note=f"{len(pool)} possible match(es)")
             return "review"
-        self._mark(item_id, "error" if errors else "none", note="; ".join(errors) or None)
+        status = "error" if errors else "none"
+        self._mark(item_id, status, note=note)
+        self._record(item, status, note=note)
         return "none"
 
     def _apply_record(self, item_id, source: Source, source_id: str, method: str, score=None):
@@ -469,8 +597,19 @@ class Metadata:
         self.write_sidecars([item_id])
 
     def _process_pinned(self, item: dict) -> str:
-        item_id = item["item_id"]
         source = self.get(item["pin_source"])
+        try:
+            return self._pinned(item, source)
+        except RateLimited as exc:
+            seconds = source.cooldown() or exc.retry_after or 60.0
+            self._defer(item, seconds, [], set(), f"waiting for {source.label}")
+            self._record(item, "waiting", source.label, note=f"{source.label} is paused")
+            return "waiting"
+
+    def _pinned(self, item: dict, source: Source) -> str:
+        item_id = item["item_id"]
+        if source.cooldown() > 0:
+            raise RateLimited(source.label, source.cooldown())
         key = (source.name, item["pin_series"])
         if key not in self._series_cache:
             self._series_cache[key] = source.series_issues(item["pin_series"])
@@ -486,9 +625,73 @@ class Metadata:
                 else "this file has no issue number"
             )
             self._mark(item_id, "none", note=note)
+            self._record(item, "none", source.label, note=note)
             return "none"
         self._apply_record(item_id, source, source_id, "series", 100)
+        self._record(item, "matched", source.label, score=100)
         return "matched"
+
+    def status(self, up_next: int = 10) -> dict:
+        """Everything the live matcher panel shows."""
+        conn = self._conn()
+        try:
+            now = _iso()
+            pending = conn.execute(
+                "SELECT COUNT(*), SUM(CASE WHEN next_try > ? THEN 1 ELSE 0 END) "
+                "FROM match_queue WHERE status = 'pending'",
+                (now,),
+            ).fetchone()
+            nxt = conn.execute(
+                "SELECT q.item_id, q.next_try, q.note, i.rel_path, l.name AS library "
+                "FROM match_queue q JOIN items i ON i.id = q.item_id "
+                "JOIN libraries l ON l.id = i.library_id WHERE q.status = 'pending' "
+                "ORDER BY q.next_try IS NOT NULL AND q.next_try > ?, q.next_try, q.updated_at, "
+                "q.item_id LIMIT ?",
+                (now, up_next),
+            ).fetchall()
+        finally:
+            conn.close()
+        total, deferred = pending[0] or 0, pending[1] or 0
+        run = dict(self.run)
+        elapsed = max(1.0, time.time() - run["started"])
+        eta = None
+        ready = total - deferred
+        if run["done"] >= 5 and ready > 0 and self.state.get("status") == "working":
+            eta = round(ready / (run["done"] / elapsed))
+        done_pct = (
+            round(100 * run["done"] / (run["done"] + total), 1) if (run["done"] + total) else 100.0
+        )
+        sources = []
+        for source in self.all.values():
+            entry = {
+                "name": source.name,
+                "label": source.label,
+                "enabled": source.name in self.sources,
+                "ready": source.ready,
+                "missing": source.missing(),
+            }
+            if source.name in self.sources and source.ready:
+                entry |= source.pace_status()
+            sources.append(entry)
+        state = {k: v for k, v in self.state.items() if k != "error"}
+        return {
+            "matcher": state,
+            "pending": total,
+            "deferred": deferred,
+            "run": run | {"percent": done_pct, "eta_seconds": eta},
+            "sources": sources,
+            "activity": list(self.activity),
+            "up_next": [
+                {
+                    "item_id": r["item_id"],
+                    "rel_path": r["rel_path"],
+                    "library": r["library"],
+                    "next_try": r["next_try"] if r["next_try"] and r["next_try"] > now else None,
+                    "note": r["note"],
+                }
+                for r in nxt
+            ],
+        }
 
     def review_count(self) -> int:
         conn = self._conn()
@@ -540,3 +743,10 @@ class Metadata:
             ]
         finally:
             conn.close()
+
+
+def _load(text, default):
+    try:
+        return json.loads(text) if text else default
+    except (TypeError, ValueError):
+        return default

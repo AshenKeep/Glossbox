@@ -34,6 +34,7 @@
 | `src/glossbox/librarypages.py` | Admin → Libraries: which views each library offers |
 | `src/glossbox/metadata/` | Online metadata: `http.py` (requests, pacing, key redaction), `base.py` (types, scoring), `comics.py` (Metron, Comic Vine, GCD), `magazines.py` (Wikidata, Internet Archive, Google Books), `store.py` (save, re-apply, undo), `sidecar.py` (`.xml` files), `service.py` (search, apply, background matcher) |
 | `src/glossbox/metadatapages.py` | Find metadata, Match a series, Admin → Metadata |
+| `src/glossbox/static/metadata.js` | The live matcher panel (Admin → Metadata) and its short version (Admin → Status) |
 | `src/glossbox/ui.py` | The issue details page |
 | `src/glossbox/reader.py` | The reader page shell (behaviour is in `static/reader.js`) |
 | `src/glossbox/pages.py` | Serves pages to the reader: render, resize, disk cache |
@@ -167,12 +168,26 @@ The `meta_source` column records where an item's metadata came from
   punctuation, "The" and "(2016)" ignored), issue number +30 or −30, year +15
   exact, +8 one off, −15 further, month +5. **Certain** = at least 90 and 15
   ahead of the next result. Review candidates must score 50 or more.
-- **Matcher thread** (`service.Metadata`): takes the oldest `pending` row,
-  tries the sources in `AUTO_ORDER` for the library kind, saves a certain
-  match or marks `review` / `none` / `error`. A pinned row (series match)
-  looks the issue number up in that series' issue list, fetched once and
-  cached. `RateLimited` (the site said 429, or Glossbox's own per-source
-  limit) makes it sleep and retry the same row. It pauses during a restore.
+- **Matcher thread** (`service.Metadata`): takes the oldest `pending` row
+  whose `next_try` has passed, tries the sources in `AUTO_ORDER` for the
+  library kind, saves a certain match or marks `review` / `none` / `error`. A
+  pinned row (series match) looks the issue number up in that series' issue
+  list, fetched once and cached. It pauses during a restore.
+- **Cool-downs** (migration v5, `Pace.limited`): a 429 pauses that one source
+  (`Pace.blocked_until`) for the site's Retry-After, else 60 s doubling per
+  refusal up to 6 h; a successful request resets the doubling. Hitting
+  Glossbox's own per-window limit pauses it until the window frees up. A
+  paused source is skipped, not waited for. If no other source settles the
+  file, the row is parked: `next_try` = when the source is back, `tried` =
+  sources already asked, `candidates` = their results so far, so nothing is
+  fetched twice. In 0.2.1 a refusal made the thread sleep and retry the same
+  row, so one refusing site stopped the whole queue.
+- **Status** (`Metadata.status()`, `/api/v1/metadata/status`, drawn by
+  `static/metadata.js`): matcher state and current source, run counters
+  (reset when the queue starts again after being idle), time left from the
+  run's rate over files that aren't parked, per-source pause and request use
+  from each `Pace`'s history, the last 40 outcomes (kept in memory only) and
+  the next 10 rows.
 - New items reach the queue through `Scanner.on_new_items`, only for
   libraries that already had items before the scan, and only where automatic
   matching is on (`settings` key `library.<id>.metadata` = `{auto, sidecar}`).

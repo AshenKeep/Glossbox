@@ -26,7 +26,7 @@ from glossbox.metadata.base import (
     strip_html,
     year_of,
 )
-from glossbox.metadata.http import Pace, SourceError, get_json
+from glossbox.metadata.http import Pace, RateLimited, SourceError, get_json
 
 MAX_PAGES = 10  # never walk more than this many result pages
 
@@ -106,7 +106,7 @@ class Metron(Source):
     limits = "20 requests a minute, 5,000 a day"
     base = "https://metron.cloud/api"
     # A little under the published limits, so other apps on the same account fit.
-    pace = Pace(min_interval=3.1, per_window=((18, 60.0), (4500, 86400.0)))
+    pace = Pace(min_interval=3.1, per_window=((18, 60.0), (4500, 86400.0)), label="Metron")
 
     def missing(self) -> list[str]:
         s = self.settings
@@ -254,7 +254,7 @@ class ComicVine(Source):
     licence = "Free API key; non-commercial use; credit Comic Vine with a link back"
     limits = "200 requests per kind of lookup per hour"
     base = "https://comicvine.gamespot.com/api"
-    pace = Pace(min_interval=1.5)
+    pace = Pace(min_interval=1.5, label="Comic Vine")
     # Comic Vine counts each resource (issues, volumes...) separately.
     resource_paces: dict[str, Pace] = {}
     ISSUE_FIELDS = "id,issue_number,name,cover_date,store_date,image,volume,site_detail_url"
@@ -266,9 +266,14 @@ class ComicVine(Source):
     def missing(self) -> list[str]:
         return [] if self.settings.comicvine_api_key else list(self.env)
 
+    def paces(self) -> list[Pace]:
+        return [self._pace_for(r) for r in ("volumes", "issues", "issue", "volume")]
+
     def _pace_for(self, resource: str) -> Pace:
         if resource not in self.resource_paces:
-            self.resource_paces[resource] = Pace(min_interval=1.5, per_window=((190, 3600.0),))
+            self.resource_paces[resource] = Pace(
+                min_interval=1.5, per_window=((190, 3600.0),), label=f"Comic Vine ({resource})"
+            )
         return self.resource_paces[resource]
 
     def _get(self, resource: str, path: str, params: dict | None = None):
@@ -284,8 +289,8 @@ class ComicVine(Source):
         if code == 100:
             raise SourceError("Comic Vine says the API key is not valid; check .env")
         if code == 107:
-            self._pace_for(resource).block_for(900)
-            raise SourceError("Comic Vine says too many requests; waiting 15 minutes")
+            seconds = self._pace_for(resource).limited(None)
+            raise RateLimited("Comic Vine says too many requests", seconds)
         if code not in (1, None):
             raise SourceError(f"Comic Vine error: {data.get('error', code)}")
         return data
@@ -467,7 +472,7 @@ class GCD(Source):
     licence = "Data under CC BY-SA 4.0; credit the Grand Comics Database"
     limits = "Hourly limit (lower without a login)"
     base = "https://www.comics.org/api"
-    pace = Pace(min_interval=2.0, per_window=((100, 3600.0),))
+    pace = Pace(min_interval=2.0, per_window=((100, 3600.0),), label="Grand Comics Database")
 
     def missing(self) -> list[str]:
         return []  # a login is optional; it only raises the hourly limit

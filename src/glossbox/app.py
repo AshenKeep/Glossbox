@@ -639,6 +639,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             | {"note": metadata.state.get("error")},
         }
 
+    @app.get("/api/v1/metadata/status")
+    def metadata_live() -> dict:
+        """Live matcher status: progress, each site's pause and usage,
+        recent activity and the next files."""
+        return metadata.status()
+
     @app.get("/admin/metadata", response_class=HTMLResponse, include_in_schema=False)
     def metadata_admin(page: int = 1) -> HTMLResponse:
         page = max(1, page)
@@ -666,6 +672,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             metadata.review_count(),
             page,
             per_page,
+            __version__,
         )
         return wrap("Metadata", body, active="/admin/metadata")
 

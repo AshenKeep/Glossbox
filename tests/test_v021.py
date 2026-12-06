@@ -481,8 +481,8 @@ def test_internet_archive_and_google_books(tmp_path, web):
     assert cand.series == "Time" and cand.year == 1965 and cand.month == 3
     rec = ia.fetch("time-1965-03-12")
     assert rec.fields["publisher"] == "Time Inc." and "politics" in rec.extra["tag"]
-    gb = magazines.GoogleBooks(s)
-    assert gb.ready  # the key is optional
+    assert not magazines.GoogleBooks(s).ready  # needs a key since 0.2.2
+    gb = magazines.GoogleBooks(settings_for(tmp_path / "k", google_books_api_key="k"))
     g = gb.search(Query(series="Popular Science"))[0]
     assert g.cover_url.startswith("https://") and g.year == 1965
 

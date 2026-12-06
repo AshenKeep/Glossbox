@@ -4,7 +4,6 @@ Admin → Metadata (sources, library settings, review list)."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from glossbox.layout import e
@@ -305,6 +304,7 @@ def admin_page(
     review_total: int = 0,
     review_page: int = 1,
     per_page: int = 50,
+    version: str = "",
 ) -> str:
     source_rows = []
     for s in all_sources:
@@ -352,13 +352,6 @@ def admin_page(
   <td class=nowrap>{queue_btn}</td>
 </tr>"""
         )
-    if state.get("status") == "waiting" and state.get("waiting_until"):
-        until = datetime.fromtimestamp(state["waiting_until"], UTC).isoformat()
-        worker = f"Waiting for a site's request limit until {e(local(until))}. {e(state.get('error') or '')}"
-    elif state.get("status") == "working":
-        worker = f"Working on <code>{e(state.get('current') or '')}</code>"
-    else:
-        worker = "Idle"
     review_rows = []
     for row in review:
         cands = "".join(
@@ -420,16 +413,17 @@ def admin_page(
   <code>Saga 001.xml</code>); the library folder must be mounted read-write for it.
   New files are matched; a library's very first scan isn't (use “Match unmatched now”).
   {"" if auto_default else "<br><b>GLOSSBOX_METADATA_AUTO is off</b>, so nothing is matched automatically."}</div></div></section>
-<section class=card><div class=card-header><h2 class=card-title>Matcher</h2></div>
-  <div class=card-body>{worker}. Waiting: <b>{pending:,}</b> · Matched issues: <b>{counts.get("matched", 0):,}</b>
+<section class=card id=matcher><div class='card-body muted'>Loading the matcher's status…</div></section>
+<p class=muted style="margin-top:-.4rem">Waiting: <b>{pending:,}</b> · Matched issues: <b>{counts.get("matched", 0):,}</b>
   · To review: <b>{counts.get("review", 0):,}</b> · No match: <b>{counts.get("none", 0):,}</b>
-  · Errors: <b>{counts.get("error", 0):,}</b> · Skipped: <b>{counts.get("skipped", 0):,}</b> {clear_none}</div></section>
+  · Errors: <b>{counts.get("error", 0):,}</b> · Skipped: <b>{counts.get("skipped", 0):,}</b> {clear_none}</p>
 <h2 class=section-title>Review list{f" ({review_total:,})" if review_total else ""}</h2>
 {"".join(review_rows) or "<p class=muted>Nothing to review.</p>"}
 {_pager(review_total, review_page, per_page)}
 <h2 class=section-title>Recently matched</h2>
 <section class=card><div class=table-wrap><table class=table><tbody>
 {recent_rows or "<tr><td class=muted>Nothing yet.</td></tr>"}</tbody></table></div></section>
+<script src="/static/metadata.js?v={e(version)}" defer></script>
 <script>
 document.querySelectorAll('.meta-libs tr[data-library]').forEach(row => {{
   row.querySelectorAll('input[type=checkbox]').forEach(box => box.addEventListener('change', async () => {{

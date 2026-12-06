@@ -72,7 +72,7 @@ class Wikidata(Source):
     limits = "No fixed limit; Glossbox sends one request a second"
     issue_level = False
     api = "https://www.wikidata.org/w/api.php"
-    pace = Pace(min_interval=1.0)
+    pace = Pace(min_interval=1.0, label="Wikidata")
 
     def _api(self, params: dict):
         return get_json(self.api, {"format": "json", **params}, pace=self.pace, source=self.label)
@@ -209,7 +209,7 @@ class InternetArchive(Source):
     home = "https://archive.org"
     licence = "Free to use; each item has its own rights statement"
     limits = "No fixed limit; Glossbox sends one request a second"
-    pace = Pace(min_interval=1.0)
+    pace = Pace(min_interval=1.0, label="Internet Archive")
 
     def search(self, query: Query) -> list[Candidate]:
         name = (query.series or query.title).replace('"', " ").strip()
@@ -304,13 +304,15 @@ class GoogleBooks(Source):
     kinds = ("magazine", "book")
     env = ("GLOSSBOX_GOOGLE_BOOKS_API_KEY",)
     home = "https://books.google.com"
-    licence = "Free; a key is optional but raises the daily quota"
-    limits = "Daily quota (small without a key)"
+    licence = "Free API key from the Google Cloud console (Books API)"
+    limits = "Daily quota per key"
     base = "https://www.googleapis.com/books/v1"
-    pace = Pace(min_interval=1.0)
+    pace = Pace(min_interval=1.0, label="Google Books")
 
     def missing(self) -> list[str]:
-        return []  # the key is optional
+        # Without a key Google shares one small quota between everyone, and in
+        # practice it refuses almost every request.
+        return [] if self.settings.google_books_api_key else list(self.env)
 
     def _get(self, path: str, params: dict | None = None):
         params = dict(params or {})
