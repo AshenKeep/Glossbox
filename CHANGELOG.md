@@ -4,6 +4,16 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.3] - 2026-12-06
+
+### Changed
+- **Metron signs in with an API token.** Set `GLOSSBOX_METRON_API_TOKEN` to a
+  token from your Metron profile (API Tokens → Generate Token); Glossbox sends
+  it as `Authorization: Bearer`. Metron is retiring username/password logins
+  for its API, so `GLOSSBOX_METRON_USERNAME` and `GLOSSBOX_METRON_PASSWORD`
+  are no longer used (a warning is logged if they are still set), and your
+  Metron password no longer needs to be in `.env`.
+
 ## [0.2.2] - 2026-12-06
 
 ### Fixed

@@ -268,7 +268,7 @@ explanation.
 | `GLOSSBOX_PAGE_CACHE_MB` | `1024` | Disk space for the reader's page cache in `config/cache/pages`; oldest removed first; `0` = off |
 | `GLOSSBOX_METADATA_SOURCES` | all six | Online sources that may be used, comma-separated: `metron`, `comicvine`, `gcd`, `wikidata`, `internetarchive`, `googlebooks` |
 | `GLOSSBOX_METADATA_AUTO` | `true` | Match new files automatically (certain matches only). `false` turns it off everywhere; per library on Admin → Metadata |
-| `GLOSSBOX_METRON_USERNAME` / `GLOSSBOX_METRON_PASSWORD` | *(empty)* | Your free Metron account. Needed for Metron |
+| `GLOSSBOX_METRON_API_TOKEN` | *(empty)* | API token from your free Metron account (profile → API Tokens). Needed for Metron |
 | `GLOSSBOX_COMICVINE_API_KEY` | *(empty)* | Your free Comic Vine API key. Needed for Comic Vine |
 | `GLOSSBOX_GCD_USERNAME` / `GLOSSBOX_GCD_PASSWORD` | *(empty)* | Optional Grand Comics Database login (raises its hourly limit) |
 | `GLOSSBOX_GOOGLE_BOOKS_API_KEY` | *(empty)* | Google Books API key. Needed for Google Books (without one it refuses almost every request) |
@@ -286,7 +286,7 @@ the sort options and filters.
 
 | Site | For | What you need | Limits Glossbox keeps to |
 |---|---|---|---|
-| [Metron](https://metron.cloud) | comic issues | a free account | 20 requests a minute, 5,000 a day (it stays a little under both) |
+| [Metron](https://metron.cloud) | comic issues | a free account and an API token (profile → API Tokens) | 20 requests a minute, 5,000 a day (it stays a little under both) |
 | [Comic Vine](https://comicvine.gamespot.com/api/) | comic issues | a free API key | 200 requests per kind of lookup per hour; non-commercial use only |
 | [Grand Comics Database](https://www.comics.org) | comic issues | nothing; a login raises the limit | an hourly limit; Glossbox sends at most one request every 2 seconds |
 | [Wikidata](https://www.wikidata.org) | magazine and comic **titles** | nothing | one request a second |

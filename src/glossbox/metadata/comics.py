@@ -1,7 +1,7 @@
 """Comic metadata sources: Metron, Comic Vine and the Grand Comics Database.
 
 Field names follow each site's published API (checked December 2026):
-- Metron: https://metron.cloud/api/ (login needed; 20 requests a minute and
+- Metron: https://metron.cloud/api/ (API token sent as Bearer; 20 requests a minute and
   5,000 a day, reported in X-RateLimit headers).
 - Comic Vine: https://comicvine.gamespot.com/api/ (free API key; 200 requests
   per resource per hour; non-commercial use; credit and link back required).
@@ -100,21 +100,16 @@ class Metron(Source):
     name = "metron"
     label = "Metron"
     kinds = ("comic",)
-    env = ("GLOSSBOX_METRON_USERNAME", "GLOSSBOX_METRON_PASSWORD")
+    env = ("GLOSSBOX_METRON_API_TOKEN",)
     home = "https://metron.cloud"
-    licence = "Free account; data shared by the Metron community"
+    licence = "Free account and API token (Profile → API Tokens on metron.cloud)"
     limits = "20 requests a minute, 5,000 a day"
     base = "https://metron.cloud/api"
     # A little under the published limits, so other apps on the same account fit.
     pace = Pace(min_interval=3.1, per_window=((18, 60.0), (4500, 86400.0)), label="Metron")
 
     def missing(self) -> list[str]:
-        s = self.settings
-        return [
-            n
-            for n, v in zip(self.env, (s.metron_username, s.metron_password), strict=True)
-            if not v
-        ]
+        return [] if self.settings.metron_api_token else list(self.env)
 
     def _get(self, path: str, params: dict | None = None):
         self.check_ready()
@@ -123,7 +118,8 @@ class Metron(Source):
             url,
             params,
             pace=self.pace,
-            basic_auth=(self.settings.metron_username, self.settings.metron_password),
+            # Metron's token login. Username/password (Basic) is being retired.
+            headers={"Authorization": f"Bearer {self.settings.metron_api_token}"},
             source=self.label,
         )
 

@@ -247,3 +247,27 @@ def test_migration_adds_retry_columns(tmp_path):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(match_queue)")}
     conn.close()
     assert {"next_try", "tried"} <= cols
+
+
+# ---- 0.2.3: Metron token ---------------------------------------------------------------
+
+
+def test_metron_sends_its_token_as_bearer(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake(url, params=None, **kw):
+        seen.update(kw)
+        return METRON_LIST
+
+    monkeypatch.setattr(comics, "get_json", fake)
+    monkeypatch.setattr(http.Pace, "wait", _no_wait)
+    comics.Metron(settings_for(tmp_path)).search(comics.Query(series="Rangers", issue="1"))
+    assert seen["headers"] == {"Authorization": f"Bearer {SECRET}"}
+    assert seen.get("basic_auth") is None
+
+
+def test_old_metron_login_settings_are_flagged(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("GLOSSBOX_METRON_USERNAME", "someone")
+    with caplog.at_level(logging.WARNING, logger="glossbox.metadata"):
+        Metadata(settings_for(tmp_path))
+    assert any("GLOSSBOX_METRON_API_TOKEN" in r.message for r in caplog.records)

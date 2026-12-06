@@ -22,7 +22,7 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.2.2
+    image: ghcr.io/ashenkeep/glossbox:0.2.3
     container_name: glossbox
     restart: unless-stopped
     ports:
@@ -44,8 +44,7 @@ services:
       # container.
       GLOSSBOX_METADATA_SOURCES: ${GLOSSBOX_METADATA_SOURCES:-metron,comicvine,gcd,wikidata,internetarchive,googlebooks}
       GLOSSBOX_METADATA_AUTO: ${GLOSSBOX_METADATA_AUTO:-true}
-      GLOSSBOX_METRON_USERNAME: ${GLOSSBOX_METRON_USERNAME:-}
-      GLOSSBOX_METRON_PASSWORD: ${GLOSSBOX_METRON_PASSWORD:-}
+      GLOSSBOX_METRON_API_TOKEN: ${GLOSSBOX_METRON_API_TOKEN:-}
       GLOSSBOX_COMICVINE_API_KEY: ${GLOSSBOX_COMICVINE_API_KEY:-}
       GLOSSBOX_GCD_USERNAME: ${GLOSSBOX_GCD_USERNAME:-}
       GLOSSBOX_GCD_PASSWORD: ${GLOSSBOX_GCD_PASSWORD:-}

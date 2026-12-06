@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -77,6 +78,11 @@ class Metadata:
     ):
         self.settings = settings
         self.reindex = reindex
+        if os.environ.get("GLOSSBOX_METRON_USERNAME") or os.environ.get("GLOSSBOX_METRON_PASSWORD"):
+            log.warning(
+                "GLOSSBOX_METRON_USERNAME/PASSWORD are no longer used: Metron now signs in "
+                "with GLOSSBOX_METRON_API_TOKEN (metron.cloud → your profile → API Tokens)"
+            )
         self.is_paused = is_paused or (lambda: False)
         enabled = set(settings.metadata_sources)
         self.all: dict[str, Source] = {cls.name: cls(settings) for cls in SOURCE_CLASSES}

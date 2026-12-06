@@ -279,8 +279,7 @@ def settings_for(tmp_path: Path, **extra) -> Settings:
         "scan_interval_minutes": 0,
         "cover_width": 200,
         "log_dir": tmp_path / "logs",
-        "metron_username": "reader",
-        "metron_password": SECRET,
+        "metron_api_token": SECRET,
         "comicvine_api_key": SECRET,
     }
     values.update(extra)
@@ -418,8 +417,8 @@ def test_metron_search_and_details(tmp_path, web):
 
 
 def test_metron_needs_a_login(tmp_path):
-    src = comics.Metron(settings_for(tmp_path, metron_username="", metron_password=""))
-    assert src.missing() == ["GLOSSBOX_METRON_USERNAME", "GLOSSBOX_METRON_PASSWORD"]
+    src = comics.Metron(settings_for(tmp_path, metron_api_token=""))
+    assert src.missing() == ["GLOSSBOX_METRON_API_TOKEN"]
     with pytest.raises(http.SourceError, match=r"\.env"):
         src.search(Query(series="X"))
 
@@ -716,11 +715,11 @@ def test_admin_metadata_page_shows_status_but_no_secrets(lib, web):
 
 
 def test_missing_credentials_are_named(tmp_path, web):
-    s = settings_for(tmp_path, metron_username="", metron_password="", comicvine_api_key="")
+    s = settings_for(tmp_path, metron_api_token="", comicvine_api_key="")
     Scanner(s).scan_all()
     client = TestClient(create_app(s, start_scheduler=False))
     page = client.get("/admin/metadata").text
-    assert "GLOSSBOX_METRON_USERNAME" in page and "GLOSSBOX_COMICVINE_API_KEY" in page
+    assert "GLOSSBOX_METRON_API_TOKEN" in page and "GLOSSBOX_COMICVINE_API_KEY" in page
 
 
 def test_series_page_and_title_apply(lib, web):
