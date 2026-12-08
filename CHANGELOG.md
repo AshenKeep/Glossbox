@@ -4,6 +4,27 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.6] - 2026-12-08
+
+### Fixed
+- **OCR never ran in 0.2.5:** the model folder in the image could only be
+  opened by root, so Glossbox (which runs as uid 1000) logged "ocrs or its
+  models are missing". The folder is readable now, and the build's OCR test
+  runs as the app user, so this can't slip through again.
+- **Search names from folders.** Years, volumes, issue ranges and
+  zero-padded ordering numbers are taken out of folder names, so the Match tab
+  and automatic matching search for the series itself:
+  `01 Smallville - Season 11 01-69 (2012-2013)` → "Smallville - Season 11",
+  `(2023-2024) Captain Marvel Vol 11` → "Captain Marvel" (volume 11),
+  `Lucifer (2000)` → "Lucifer", `Superwoman (2016-)` → "Superwoman". The years
+  and volume fill in the year and volume when the file name has none.
+  `100 Bullets`, `52` and `2000 AD` keep their names. Existing entries are
+  corrected on the next scan without reading the files.
+- **`Name #1 - Subtitle` files** (such as `Before Watchmen #1 - Minutemen`)
+  were given the issue number "Before Watchmen #1". The part before " - " now
+  only counts as an issue when it looks like one (`03`, `#3`, `No. 3`, a month
+  or season, or a short prefix before a date).
+
 ## [0.2.5] - 2026-12-08
 
 ### Added

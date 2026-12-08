@@ -410,3 +410,68 @@ def test_no_container_limits(tmp_path):
     (v1 / "memory").mkdir(parents=True)
     (v1 / "memory" / "memory.limit_in_bytes").write_text("9223372036854771712\n")
     assert resources.memory_limit(v1) is None
+
+
+# ---- 0.2.6: search names from folders ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("folder", "series", "year", "volume"),
+    [
+        ("01 Smallville - Season 11 01-69 (2012-2013)", "Smallville - Season 11", 2012, None),
+        ("(2023-2024) Captain Marvel Vol 11", "Captain Marvel", 2023, "11"),
+        ("Lucifer (2000)", "Lucifer", 2000, None),
+        ("Superwoman (2016-)", "Superwoman", 2016, None),
+        ("Deadpool v1 01-69 (1997-2002)", "Deadpool", 1997, "1"),
+        ("Spider-Man 2099 (1992-1996)", "Spider-Man 2099", 1992, None),
+        ("100 Bullets", "100 Bullets", None, None),
+        ("52", "52", None, None),
+        ("2000 AD", "2000 AD", None, None),
+        ("01. Batman", "Batman", None, None),
+    ],
+)
+def test_folder_names_give_clean_search_names(folder, series, year, volume):
+    from glossbox.pathhints import folder_info
+
+    assert folder_info(folder) == (series, year, volume)
+
+
+def test_folder_year_and_volume_fill_gaps_only():
+    m = hints_from_path("DC Comics/Lucifer/Lucifer (2000)/Lucifer 01.cbz")
+    assert (m.series, m.issue, m.year) == ("Lucifer", "01", 2000)
+    m = hints_from_path(
+        "Marvel/Captain Marvel/(2023-2024) Captain Marvel Vol 11/Captain Marvel 001 (2024).cbz"
+    )
+    assert (m.series, m.issue, m.volume, m.year) == ("Captain Marvel", "001", "11", 2024)
+
+
+def test_name_hash_number_dash_subtitle_is_a_comic_issue():
+    m = hints_from_path("DC Comics/Watchmen/Before Watchmen/Before Watchmen #1 - Minutemen.cbz")
+    assert (m.series, m.issue) == ("Before Watchmen", "1")
+    m = hints_from_path("Wired/2026/No. 3 - Wired.pdf")
+    assert m.issue == "No. 3"
+
+
+def test_existing_entries_get_the_clean_folder_name(tmp_path):
+    root = tmp_path / "comics"
+    make_cbz(root / "DC" / "Lucifer (2000)" / "Lucifer 01.cbz", comicinfo=None)
+    s = Settings(
+        config_dir=tmp_path / "config",
+        libraries=[LibrarySpec(name="Comics", path=root, kind="comic")],
+        scan_on_start=False,
+        scan_interval_minutes=0,
+        cover_width=200,
+        log_dir=tmp_path / "logs",
+    )
+    conn = db.connect(s.db_path)
+    db.migrate(conn)
+    db.sync_libraries(conn, s.libraries)
+    conn.close()
+    Scanner(s).scan_all()
+    conn = db.connect(s.db_path)
+    conn.execute("UPDATE items SET series = 'Lucifer (2000)', year = NULL, meta_version = 5")
+    conn.commit()
+    conn.close()
+    Scanner(s).scan_all()  # unchanged file: fixed from its name alone
+    got = item(s, "Lucifer 01")
+    assert (got["series"], got["year"]) == ("Lucifer", 2000)

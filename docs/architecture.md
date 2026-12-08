@@ -152,6 +152,13 @@ The `meta_source` column records where an item's metadata came from
   because they have nothing more to give.
   Version 3 reads issue numbers from comic-style file names; files already
   indexed get them from their name alone, without being read again.
+  Versions 4–6 refine the path reading the same way (`refresh_from_name`);
+  version 6: `pathhints.folder_info()` strips ordering numbers (including
+  zero-padded ones like `01 `), `(YYYY)` / `(YYYY-YYYY)` / `(YYYY-)` years,
+  `Vol N` / `vN` and `01-69` issue ranges from the series folder, giving the
+  search name plus a start year and volume used when the file name has none;
+  a `<prefix> - <rest>` name only takes the prefix as the issue when it looks
+  like one.
 
 ## Moves, renames and fingerprints
 
@@ -214,8 +221,10 @@ in other years than the folder's are ignored. Results are kept in `item_text`
 (`rust:<pinned>-slim-trixie`) that runs `cargo install ocrs-cli --version
 <pinned> --locked`; only the `ocrs` binary is copied into the final image. The
 two models are added with `ADD --checksum=sha256:...` from a fixed Hugging
-Face commit, and `docker/ocr-selftest.py` runs during the build: it draws
-"MAY 2012" and fails the build unless ocrs reads it back.
+Face commit, then `/opt/ocrs` is set to 755 (ADD's `--chmod` also applies to
+the folder it creates). `docker/ocr-selftest.py` runs during the build, as the
+`glossbox` user (bind-mounted, not copied in): it draws "MAY 2012" and fails
+the build unless ocrs reads it back.
 
 **Container limits.** `docker-compose.yml` sets `mem_limit` and `cpus` from
 `GLOSSBOX_MEMORY_LIMIT` / `GLOSSBOX_CPU_LIMIT`. `resources.py` reads them back

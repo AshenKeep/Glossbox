@@ -54,6 +54,9 @@ ADD --chmod=644 \
     https://huggingface.co/robertknight/ocrs/resolve/0ab539ff43cc2e95f017103649bca7be14710dcf/text-rec-checkpoint-s52qdbqt.onnx \
     /opt/ocrs/text-recognition.onnx
 COPY third_party/ocrs-models.txt /opt/ocrs/NOTICE.txt
+# ADD --chmod also sets the folder it creates, which would leave /opt/ocrs
+# without the "x" bit the app user needs to open it, so set it here.
+RUN chmod 755 /opt/ocrs && chmod 644 /opt/ocrs/*
 
 # Run as an unprivileged user, uid/gid 1000. docker-compose.yml mounts the
 # CIFS shares with uid=1000,gid=1000 to match.
@@ -72,11 +75,13 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-deps .
 
-# Check OCR works before the image is published: draw "MAY 2012" and read it.
-COPY docker/ocr-selftest.py /tmp/ocr-selftest.py
-RUN python /tmp/ocr-selftest.py && rm /tmp/ocr-selftest.py
-
 USER glossbox
+
+# Check OCR works before the image is published: draw "MAY 2012" and read it.
+# Runs as the app user, so files it can't read fail the build too.
+RUN --mount=type=bind,source=docker/ocr-selftest.py,target=/tmp/ocr-selftest.py \
+    python /tmp/ocr-selftest.py
+
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

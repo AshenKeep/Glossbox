@@ -99,7 +99,11 @@ class ScanResult:
 #     and "Annual" subfolders become "<series> Annual"; also from the name alone.
 # v5: "Title - 2012-05" and "Title - May 2012" names: the first part is the
 #     title, not an issue number; month names read. Also from the name alone.
-META_VERSION = 5
+# v6: folder names lose years, volumes, issue ranges and zero-padded ordering
+#     numbers ("01 Smallville - Season 11 01-69 (2012-2013)" -> "Smallville -
+#     Season 11", year 2012); "Name #1 - Subtitle" is a comic issue, not issue
+#     "Name #1". Also from the name alone.
+META_VERSION = 6
 
 # Move detection: fingerprints of files indexed before 0.2.4 are filled in a
 # few at a time on normal scans (each needs a small read of the file).

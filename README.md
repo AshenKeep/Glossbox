@@ -38,7 +38,13 @@ will also handle downloads, to replace Pressarr.
   `Time - May 2012.pdf`) give the title and date, and month names work
   anywhere in a name (`Time Sept. 1999.pdf`). Folder
   names give the series: an ordering number at the front is dropped
-  (`01. Batman`, `02) Robin`, `[03] Nightwing` → Batman, Robin, Nightwing), an
+  (`01. Batman`, `02) Robin`, `[03] Nightwing`, `01 Smallville` → Batman,
+  Robin, Nightwing, Smallville; `100 Bullets` and `2000 AD` keep theirs), and
+  so are years, volumes and issue ranges, which fill in the year and volume
+  when the file name has none (`Lucifer (2000)` → Lucifer, 2000;
+  `(2023-2024) Captain Marvel Vol 11` → Captain Marvel, volume 11, 2023;
+  `Deadpool v1 01-69 (1997-2002)` → Deadpool, volume 1, 1997). These clean
+  names are also what the Match tab and automatic matching search for. An
   `Annual` (or `Annuals`) subfolder becomes "<series> Annual", and files in
   `Specials`, `One-Shots`, `TPB`, `Trades` and similar subfolders are named by
   their file name or the series folder above. Folders keep showing their

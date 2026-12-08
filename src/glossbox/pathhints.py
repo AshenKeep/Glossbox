@@ -147,22 +147,66 @@ _EXTRA_FOLDERS = {
 }
 
 
+# "01 Smallville": a zero-padded number in front is for ordering too. Without
+# the zero it stays, so "100 Bullets", "52" and "2000 AD" keep their names.
+_ZERO_PREFIX = re.compile(r"^\s*0\d{1,2}\s+(?=\D)")
+# "(2016)", "(2012-2013)", "(2016-)", "(1997 - present)": the years a series ran.
+_FOLDER_YEARS = re.compile(
+    r"\(\s*((?:19|20)\d{2})\s*(?:-\s*(?:(?:19|20)\d{2}|present|now|ongoing)?\s*)?\)",
+    re.IGNORECASE,
+)
+# "Vol 11", "Vol. 2", "Volume 3", "v1"
+_FOLDER_VOLUME = re.compile(r"\b(?:v(\d{1,3})|vol(?:ume)?\.?\s*(\d{1,3}))\b", re.IGNORECASE)
+# "01-69": the range of issues a folder holds
+_ISSUE_RANGE = re.compile(r"(?<![\w-])#?\d{1,4}\s*-\s*#?\d{1,4}(?![\w-])")
+
+
+def folder_info(name: str) -> tuple[str, int | None, str | None]:
+    """(series name, start year, volume) from a folder name, for searching:
+    "(2023-2024) Captain Marvel Vol 11" -> ("Captain Marvel", 2023, "11"),
+    "01 Smallville - Season 11 01-69 (2012-2013)" -> ("Smallville - Season 11", 2012, None)."""
+    text = _ORDER_PREFIX.sub("", name)
+    text = _ZERO_PREFIX.sub("", text)
+    years = _FOLDER_YEARS.search(text)
+    year = int(years.group(1)) if years else None
+    text = _FOLDER_YEARS.sub(" ", text)
+    volume = None
+    vol = _FOLDER_VOLUME.search(text)
+    if vol:
+        volume = vol.group(1) or vol.group(2)
+        text = text[: vol.start()] + " " + text[vol.end() :]
+    text = _ISSUE_RANGE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip(" -_.,")
+    if not text:
+        return name.strip(), None, None
+    return text, year, volume
+
+
 def clean_folder_name(name: str) -> str:
-    """Folder name without an ordering number at the front ("01. Batman" -> "Batman")."""
-    cleaned = _ORDER_PREFIX.sub("", name).strip()
-    return cleaned or name.strip()
+    """Folder name as a series name to search for: no ordering number, years,
+    volume or issue range ("01. Batman" -> "Batman", "Lucifer (2000)" -> "Lucifer")."""
+    return folder_info(name)[0]
 
 
-def series_from_folders(dirs: list[str]) -> str | None:
-    """The series name a file's folders suggest."""
+def _series_folder(dirs: list[str]) -> tuple[str, str] | None:
+    """(folder that names the series, suffix to add)."""
     if not dirs:
         return None
     last = dirs[-1].strip().lower()
     if len(dirs) >= 2 and last in _ANNUAL_FOLDERS:
-        return f"{clean_folder_name(dirs[-2])} Annual"
+        return dirs[-2], " Annual"
     if len(dirs) >= 2 and last in _EXTRA_FOLDERS:
-        return clean_folder_name(dirs[-2])
-    return clean_folder_name(dirs[-1])
+        return dirs[-2], ""
+    return dirs[-1], ""
+
+
+def series_from_folders(dirs: list[str]) -> str | None:
+    """The series name a file's folders suggest."""
+    found = _series_folder(dirs)
+    if found is None:
+        return None
+    folder, suffix = found
+    return clean_folder_name(folder) + suffix
 
 
 def is_extras_folder(name: str) -> bool:
@@ -181,12 +225,18 @@ def hints_from_path(rel_path: str) -> ItemMeta:
         if _YEAR.match(dirs[i]):
             year_index = i
             break
+    series_dirs: list[str] = []
     if year_index is not None:
         meta.year = int(dirs[year_index])
-        if year_index > 0:
-            meta.series = series_from_folders(dirs[:year_index])
+        series_dirs = dirs[:year_index]
     elif dirs:
-        meta.series = series_from_folders(dirs)
+        series_dirs = dirs
+    folder_year, folder_volume = None, None
+    if series_dirs:
+        meta.series = series_from_folders(series_dirs)
+        found = _series_folder(series_dirs)
+        if found:
+            _name, folder_year, folder_volume = folder_info(found[0])
 
     # "03 - Wired 2026-03" -> issue "03", rest "Wired 2026-03"
     rest = stem
@@ -195,11 +245,18 @@ def hints_from_path(rel_path: str) -> ItemMeta:
         prefix = prefix.strip()
         # Magazine style "03 - Wired 2026-03" / "Summer - Wired 2026-06". Not
         # comic names such as "Superman - Man of Steel 019".
+        # The prefix must look like an issue itself ("03", "#3", "No. 3",
+        # "May", "Summer"), or be short with a date after it. "Before
+        # Watchmen #1 - Minutemen" is a comic name, not issue "Before Watchmen #1".
+        issue_like = (
+            re.fullmatch(r"(?:#|no\.?\s*|issue\s*)?\d{1,4}[a-z]?", prefix, re.IGNORECASE)
+            is not None
+        )
         looks_like_issue = (
-            any(ch.isdigit() for ch in prefix)
+            issue_like
             or prefix.lower() in _MONTHS
             or prefix.lower() in _SEASONS
-            or _DATE.search(remainder) is not None
+            or (_DATE.search(remainder) is not None and len(prefix.split()) <= 2)
         )
         # "Esquire - 2012-05" / "Time - May 2012": the title, then only a date.
         # The first part is the magazine, not an issue number.
@@ -242,6 +299,13 @@ def hints_from_path(rel_path: str) -> ItemMeta:
             meta.month = int(meta.issue)
         elif lowered in _MONTHS and meta.month is None:
             meta.month = _MONTHS[lowered]
+
+    # The folder's years and volume, when the file name gave none:
+    # "Lucifer (2000)/Lucifer 01.cbz" -> year 2000.
+    if meta.volume is None and folder_volume:
+        meta.volume = folder_volume
+    if meta.year is None and folder_year:
+        meta.year = folder_year
 
     meta.title = rest or stem
     if meta.series is None:
