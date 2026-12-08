@@ -1,3 +1,3 @@
 """Glossbox: a magazine-first library server with OPDS support."""
 
-__version__ = "0.2.4"
+__version__ = "0.2.5"

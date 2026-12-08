@@ -224,6 +224,71 @@ def collage(covers: list[Path], target: Path) -> Path:
     return target
 
 
+PORTRAIT = 2 / 3  # width / height of a cover
+PORTRAIT_SLACK = 0.12  # pictures this close to a cover's shape are used as they are
+
+
+def edge_colour(img: Image.Image) -> tuple[int, int, int]:
+    """The most common colour around a picture's edge (its "background")."""
+    small = img.convert("RGB").resize((64, 64))
+    w, h = small.size
+    pixels = [small.getpixel((x, 0)) for x in range(w)] + [
+        small.getpixel((x, h - 1)) for x in range(w)
+    ]
+    pixels += [small.getpixel((0, y)) for y in range(h)] + [
+        small.getpixel((w - 1, y)) for y in range(h)
+    ]
+    # Group near-identical colours so anti-aliasing doesn't split the vote.
+    buckets: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
+    for p in pixels:
+        buckets.setdefault((p[0] // 24, p[1] // 24, p[2] // 24), []).append(p)
+    best = max(buckets.values(), key=len)
+    return tuple(sum(c[i] for c in best) // len(best) for i in range(3))  # type: ignore[return-value]
+
+
+def portrait_card(source: Path, cache_dir: Path) -> Path:
+    """A wide or square picture (a logo) placed whole on a cover-shaped card of
+    its own edge colour, instead of being cropped by the folder tile. Pictures
+    that are already about cover-shaped come back unchanged."""
+    try:
+        with Image.open(source) as img:
+            ratio = img.width / img.height
+            if abs(ratio - PORTRAIT) <= PORTRAIT_SLACK:
+                return source
+            stamp = hashlib.sha1(
+                f"{source}:{source.stat().st_mtime}:{source.stat().st_size}".encode(),
+                usedforsecurity=False,
+            ).hexdigest()[:16]
+            target = cache_dir / f"card-{stamp}.jpg"
+            if target.is_file():
+                return target
+            if img.mode in ("RGBA", "LA", "P"):
+                rgba = img.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                flat.paste(rgba, mask=rgba.split()[-1])
+                img = flat
+            else:
+                img = img.convert("RGB")
+            card_w, card_h = 600, 900
+            margin = 0.1
+            scale = min(
+                card_w * (1 - 2 * margin) / img.width, card_h * (1 - 2 * margin) / img.height
+            )
+            fitted = img.resize(
+                (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+            card = Image.new("RGB", (card_w, card_h), edge_colour(img))
+            card.paste(fitted, ((card_w - fitted.width) // 2, (card_h - fitted.height) // 2))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".tmp")
+            card.save(tmp, "JPEG", quality=88, optimize=True)
+            tmp.replace(target)
+            return target
+    except OSError:
+        return source
+
+
 def choice_version(choice: dict) -> str:
     """Changes whenever the choice changes, so browsers fetch the new picture."""
     return hashlib.sha1(

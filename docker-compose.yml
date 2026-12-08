@@ -22,9 +22,14 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.2.4
+    image: ghcr.io/ashenkeep/glossbox:0.2.5
     container_name: glossbox
     restart: unless-stopped
+    # Memory and CPU caps, set in .env. 1 GB of memory is the minimum; 2 GB
+    # (the default) is recommended with OCR on, so OCR next to a scan doesn't
+    # run out. CPU limit 0 = no limit; OCR speed comes from CPU, not memory.
+    mem_limit: ${GLOSSBOX_MEMORY_LIMIT:-2g}
+    cpus: ${GLOSSBOX_CPU_LIMIT:-0}
     ports:
       - "${GLOSSBOX_HOST_PORT:-8080}:8080"
     environment:
@@ -44,6 +49,7 @@ services:
       # container.
       GLOSSBOX_METADATA_SOURCES: ${GLOSSBOX_METADATA_SOURCES:-metron,comicvine,gcd,wikidata,internetarchive,googlebooks}
       GLOSSBOX_METADATA_AUTO: ${GLOSSBOX_METADATA_AUTO:-true}
+      GLOSSBOX_METADATA_OCR: ${GLOSSBOX_METADATA_OCR:-true}
       GLOSSBOX_METRON_API_TOKEN: ${GLOSSBOX_METRON_API_TOKEN:-}
       GLOSSBOX_COMICVINE_API_KEY: ${GLOSSBOX_COMICVINE_API_KEY:-}
       GLOSSBOX_GCD_USERNAME: ${GLOSSBOX_GCD_USERNAME:-}

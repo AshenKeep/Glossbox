@@ -4,6 +4,52 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.5] - 2026-12-08
+
+### Added
+- **Magazines without a date in their name** get it from the text inside the
+  PDF (most digital magazines have it on the cover), or for scans from the
+  cover picture with **OCR** (ocrs, now in the image). Used to guide the
+  search; read once and kept. `GLOSSBOX_METADATA_OCR=false` turns OCR off.
+  Admin → Metadata says whether OCR is available.
+- **Memory and CPU limits** for the container, set in `.env`:
+  `GLOSSBOX_MEMORY_LIMIT` (default `2g`) and `GLOSSBOX_CPU_LIMIT` (default
+  `0`, no limit). 1 GB is the minimum and 2 GB is recommended with OCR on.
+  Glossbox logs the limits at start, warns when memory is below these, and
+  shows them on Admin → Metadata.
+- **OCR in the logs:** each OCR logs how long it took and the date it found;
+  a warning at start (and once while matching) if OCR is on but ocrs or its
+  models are missing; a failed OCR shows ocrs's error, and "most likely out of
+  memory" when ocrs was killed. The README shows how to check whether Docker
+  stopped the container for running out of memory.
+- **Cover comparison:** the best search results' cover pictures are compared
+  with the file's own cover. The same cover raises a result's score (and can
+  make it the automatic match); a clearly different one lowers it. Results say
+  "same cover as your file" or "different cover".
+
+### Fixed
+- **`Esquire - 2012-05.pdf`-style names** were read as issue "Esquire" with
+  the title "2012-05". `<Title> - <date>` now gives the title and date, and
+  month names are understood (`Time - May 2012`, `Time Sept. 1999`). Existing
+  entries are corrected on the next scan without reading the files.
+- **Magazines are matched by month:** a different month counts strongly
+  against a result, and a year-only record (such as an Internet Archive item
+  dated 1 January) can no longer score high for a May issue.
+- **Wide folder pictures were cropped** (a Marvel logo showed as "L C"). Wide
+  or square pictures are now shown whole on a cover-shaped card in their own
+  background colour, including pictures chosen in 0.2.4 and `folder.jpg` files.
+
+### Changed
+- On comic libraries, the view descriptions use comic examples (DC Comics →
+  Batman, Superman) instead of Time.
+- The image includes the ocrs OCR engine (written in Rust, MIT/Apache 2.0,
+  about 12 MB) and its two models (about 12 MB, CC BY-SA 4.0, see
+  `third_party/ocrs-models.txt`). ocrs is compiled from a pinned version in a
+  build stage; the models come from a fixed commit and are checked against
+  their SHA-256. Nothing is downloaded at run time, and the image build stops
+  unless ocrs reads a test picture correctly. Tesseract is not used.
+- Database migration v7 (a table for words read from covers).
+
 ## [0.2.4] - 2026-12-08
 
 ### Added

@@ -545,6 +545,8 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         picture = folder_picture(lib, rel_dir, mode, choice)
         if picture is None:
             raise HTTPException(status_code=404, detail="no picture for this folder")
+        if mode != "collage":
+            picture = art.portrait_card(picture, settings.config_dir / "cache" / "folder-art")
         return FileResponse(
             picture,
             media_type="image/jpeg" if picture.suffix == ".jpg" else None,
@@ -746,8 +748,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             issue=issue.strip(),
             year=_int_or_none(year.strip()),
             month=item.get("month"),
+            kind=lib["kind"],
         )
-        results, errors = metadata.search(lib["kind"], query, source or None)
+        metadata.fill_from_cover(item, query)
+        results, errors = metadata.search(
+            lib["kind"], query, source or None, cover=metadata.cover_path(item)
+        )
         return HTMLResponse(artpages.match_results(item_id, sources, results, errors))
 
     # -- folders: preview picker ----------------------------------------------------------
@@ -901,8 +907,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
                 issue=form["issue"].strip(),
                 year=_int_or_none(form["year"].strip()),
                 month=item.get("month"),
+                kind=lib["kind"],
             )
-            results, errors = metadata.search(lib["kind"], search_query, picked)
+            metadata.fill_from_cover(item, search_query)
+            results, errors = metadata.search(
+                lib["kind"], search_query, picked, cover=metadata.cover_path(item)
+            )
         body = metadatapages.item_page(
             item, lib, sources, picked, form, results, errors, item_links(item_id), ui.SOURCE_LABELS
         )
@@ -1061,8 +1071,31 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             page,
             per_page,
             __version__,
+            ocr_note(),
         )
+
         return wrap("Metadata", body, active="/admin/metadata")
+
+    def ocr_note() -> str:
+        from glossbox.metadata.covertext import ocr_engine
+        from glossbox.resources import summary
+
+        limits, warning = summary(settings.metadata_ocr)
+        if not settings.metadata_ocr:
+            note = "Reading scanned covers (OCR) is off (GLOSSBOX_METADATA_OCR=false)."
+        elif not ocr_engine():
+            note = (
+                "Reading scanned covers (OCR) is on, but ocrs or its models aren't installed here."
+            )
+        else:
+            note = (
+                "Magazines without a date in their name: the date is read from the text inside "
+                "the PDF, or from a scanned cover with OCR (ocrs)."
+            )
+        note += f" Container: {limits}."
+        if warning:
+            note += f" <strong>{warning}</strong>"
+        return note
 
     # -- admin: library settings ---------------------------------------------
 

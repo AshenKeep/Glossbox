@@ -135,3 +135,12 @@ def _fresh_metadata_pacing():
     reset()
     yield
     reset()
+
+
+@pytest.fixture(autouse=True)
+def _no_cover_downloads(monkeypatch):
+    """Cover comparison downloads search results' covers; tests never go online.
+    Tests that need it set covers.remote_hash themselves."""
+    from glossbox.metadata import covers
+
+    monkeypatch.setattr(covers, "remote_hash", lambda url: None)

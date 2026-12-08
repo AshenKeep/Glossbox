@@ -31,6 +31,14 @@ def cmd_serve(settings: Settings, _args: argparse.Namespace) -> int:
         logging.getLogger("glossbox").warning(
             "GLOSSBOX_LIBRARIES is empty: nothing will be scanned"
         )
+    from glossbox.resources import log_limits
+
+    log_limits(settings.metadata_ocr)
+    if settings.metadata_ocr:
+        from glossbox.metadata.covertext import missing_text, ocr_engine
+
+        if ocr_engine() is None:
+            logging.getLogger("glossbox").warning(missing_text())
     app = create_app(settings)
     # log_config=None: uvicorn uses our logging setup (readable format, log file,
     # no health-check noise) instead of configuring its own.

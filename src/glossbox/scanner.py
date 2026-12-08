@@ -97,7 +97,9 @@ class ScanResult:
 #     from the name alone for files already indexed, without reading them.
 # v4: series names from folders lose ordering numbers ("01. Batman" -> "Batman")
 #     and "Annual" subfolders become "<series> Annual"; also from the name alone.
-META_VERSION = 4
+# v5: "Title - 2012-05" and "Title - May 2012" names: the first part is the
+#     title, not an issue number; month names read. Also from the name alone.
+META_VERSION = 5
 
 # Move detection: fingerprints of files indexed before 0.2.4 are filled in a
 # few at a time on normal scans (each needs a small read of the file).
@@ -125,12 +127,29 @@ def refresh_from_name(conn: sqlite3.Connection, existing: sqlite3.Row, rel: str)
     hints = hints_from_path(rel)
     source = existing["meta_source"] or ""
     from_path = not any(s in source for s in ("comicinfo", "opf", "sidecar"))
-    series_sql = "series = COALESCE(?, series)" if from_path else "series = COALESCE(series, ?)"
-    conn.execute(
-        "UPDATE items SET issue = COALESCE(issue, ?), volume = COALESCE(volume, ?), "  # noqa: S608
-        f"year = COALESCE(year, ?), {series_sql}, meta_version = ? WHERE id = ?",
-        (hints.issue, hints.volume, hints.year, hints.series, META_VERSION, existing["id"]),
-    )
+    if from_path:
+        # Everything came from the path, so the newer reading of it replaces it.
+        conn.execute(
+            "UPDATE items SET issue = ?, volume = COALESCE(?, volume), year = COALESCE(?, year), "
+            "month = COALESCE(?, month), release_date = COALESCE(?, release_date), "
+            "series = COALESCE(?, series), meta_version = ? WHERE id = ?",
+            (
+                hints.issue,
+                hints.volume,
+                hints.year,
+                hints.month,
+                hints.release_date,
+                hints.series,
+                META_VERSION,
+                existing["id"],
+            ),
+        )
+    else:
+        conn.execute(
+            "UPDATE items SET issue = COALESCE(issue, ?), volume = COALESCE(volume, ?), "
+            "year = COALESCE(year, ?), series = COALESCE(series, ?), meta_version = ? WHERE id = ?",
+            (hints.issue, hints.volume, hints.year, hints.series, META_VERSION, existing["id"]),
+        )
     meta_store.reapply(conn, existing["id"])
 
 

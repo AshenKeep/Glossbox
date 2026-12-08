@@ -308,6 +308,7 @@ def admin_page(
     review_page: int = 1,
     per_page: int = 50,
     version: str = "",
+    ocr_note: str = "",
 ) -> str:
     source_rows = []
     for s in all_sources:
@@ -407,7 +408,7 @@ def admin_page(
   <thead><tr><th>Site</th><th>Status</th><th>Helps with</th><th>Limits</th><th>Terms</th></tr></thead>
   <tbody>{"".join(source_rows)}</tbody></table></div>
   <div class='card-footer muted'><div>Logins and keys are read from <code>.env</code> only. They are never
-  shown here and never put in backups.</div></div></section>
+  shown here and never put in backups.<br>{ocr_note}</div></div></section>
 <section class=card><div class=card-header><h2 class=card-title>Libraries</h2></div>
   <div class=table-wrap><table class='table meta-libs'><tbody>{"".join(lib_rows)}</tbody></table></div>
   <div class='card-footer muted'><div>Automatic matching only applies a match when it is certain (the name, issue

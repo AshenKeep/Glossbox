@@ -59,6 +59,30 @@ _COMIC = re.compile(
 )
 
 
+_MONTH_NAME = re.compile(
+    r"\b(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?[\s,_-]*((?:19|20)\d{2})\b"
+    r"|\b((?:19|20)\d{2})[\s,_-]+(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def month_year(text: str) -> tuple[int, int] | None:
+    """(year, month) from "May 2012", "Sept. 1999" or "2012 May"."""
+    match = _MONTH_NAME.search(text or "")
+    if not match:
+        return None
+    if match.group(1):
+        return int(match.group(2)), _MONTHS[match.group(1).lower()]
+    return int(match.group(3)), _MONTHS[match.group(4).lower()]
+
+
+def _strip_dates(text: str) -> str:
+    """What is left of a text once dates are taken out (to spot "only a date")."""
+    text = _DATE.sub("", text)
+    text = _MONTH_NAME.sub("", text)
+    return re.sub(r"[\s\-_.,()]+", "", text)
+
+
 _SEASONS = {
     "spring",
     "summer",
@@ -177,7 +201,14 @@ def hints_from_path(rel_path: str) -> ItemMeta:
             or prefix.lower() in _SEASONS
             or _DATE.search(remainder) is not None
         )
-        if prefix and len(prefix) <= 20 and looks_like_issue:
+        # "Esquire - 2012-05" / "Time - May 2012": the title, then only a date.
+        # The first part is the magazine, not an issue number.
+        only_date = not _strip_dates(remainder) and (
+            _DATE.search(remainder) or month_year(remainder)
+        )
+        if only_date and not any(ch.isdigit() for ch in prefix) and prefix.lower() not in _MONTHS:
+            rest = f"{prefix} {remainder.strip()}"
+        elif prefix and len(prefix) <= 20 and looks_like_issue:
             meta.issue = prefix
             rest = remainder.strip()
 
@@ -199,6 +230,11 @@ def hints_from_path(rel_path: str) -> ItemMeta:
         meta.release_date = f"{year}-{month}" + (f"-{day}" if day else "")
         meta.year = meta.year or int(year)
         meta.month = int(month)
+    elif (named := month_year(rest) or month_year(stem)) is not None:
+        year_n, month_n = named
+        meta.release_date = f"{year_n}-{month_n:02d}"
+        meta.year = meta.year or year_n
+        meta.month = month_n
 
     if meta.issue and not comic:
         lowered = meta.issue.lower()

@@ -112,6 +112,7 @@ class Settings:
         "googlebooks",
     )
     metadata_auto: bool = True
+    metadata_ocr: bool = True
     metron_api_token: str = field(default="", repr=False)
     comicvine_api_key: str = field(default="", repr=False)
     gcd_username: str = field(default="", repr=False)
@@ -173,6 +174,7 @@ class Settings:
                 if s.strip()
             ),
             metadata_auto=_bool("GLOSSBOX_METADATA_AUTO", True),
+            metadata_ocr=_bool("GLOSSBOX_METADATA_OCR", True),
             metron_api_token=os.environ.get("GLOSSBOX_METRON_API_TOKEN", "").strip(),
             comicvine_api_key=os.environ.get("GLOSSBOX_COMICVINE_API_KEY", "").strip(),
             gcd_username=os.environ.get("GLOSSBOX_GCD_USERNAME", "").strip(),

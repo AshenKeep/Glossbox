@@ -7,6 +7,17 @@
 # bumps; you can also pin by digest once you have pulled it once:
 #   docker pull python:3.14.9-slim-trixie
 #   docker inspect --format '{{index .RepoDigests 0}}' python:3.14.9-slim-trixie
+
+# ---- ocrs: the OCR engine, built from source -------------------------------
+# ocrs (MIT/Apache 2.0, https://github.com/robertknight/ocrs) reads the date
+# off scanned magazine covers. It is written in Rust, so it is compiled here
+# and only the finished program is copied into the image below. Versions are
+# pinned; --locked builds with the exact dependency versions ocrs-cli shipped.
+FROM rust:1.97.1-slim-trixie AS ocrs
+ARG OCRS_VERSION=0.14.0
+RUN cargo install ocrs-cli --version "${OCRS_VERSION}" --locked --root /opt/ocrs
+
+# ---- Glossbox ----------------------------------------------------------------
 FROM python:3.14.9-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -27,6 +38,23 @@ RUN apt-get update \
        ca-certificates tzdata libarchive13t64 unar \
     && rm -rf /var/lib/apt/lists/*
 
+# OCR: the ocrs program from the build stage above, plus its two models
+# (text detection and text recognition, CC BY-SA 4.0, see
+# third_party/ocrs-models.txt). The models are downloaded once, here, from a
+# fixed commit of https://huggingface.co/robertknight/ocrs and checked against
+# their SHA-256; the build stops if either differs. Nothing is downloaded when
+# Glossbox runs. GLOSSBOX_METADATA_OCR=false turns OCR off.
+COPY --from=ocrs /opt/ocrs/bin/ocrs /usr/local/bin/ocrs
+ADD --chmod=644 \
+    --checksum=sha256:c15df092060abe9417929b04eaf552b98946e15144036b3c83b09a3bf4d5d5a7 \
+    https://huggingface.co/robertknight/ocrs/resolve/0ab539ff43cc2e95f017103649bca7be14710dcf/text-detection-ssfbcj81.onnx \
+    /opt/ocrs/text-detection.onnx
+ADD --chmod=644 \
+    --checksum=sha256:3774cdfe8ba082a17c181d5ab0698f3ff2fd0def07cd2b9134faec9b1a191919 \
+    https://huggingface.co/robertknight/ocrs/resolve/0ab539ff43cc2e95f017103649bca7be14710dcf/text-rec-checkpoint-s52qdbqt.onnx \
+    /opt/ocrs/text-recognition.onnx
+COPY third_party/ocrs-models.txt /opt/ocrs/NOTICE.txt
+
 # Run as an unprivileged user, uid/gid 1000. docker-compose.yml mounts the
 # CIFS shares with uid=1000,gid=1000 to match.
 ARG APP_UID=1000
@@ -43,6 +71,10 @@ RUN pip install -r requirements.txt
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-deps .
+
+# Check OCR works before the image is published: draw "MAY 2012" and read it.
+COPY docker/ocr-selftest.py /tmp/ocr-selftest.py
+RUN python /tmp/ocr-selftest.py && rm /tmp/ocr-selftest.py
 
 USER glossbox
 EXPOSE 8080

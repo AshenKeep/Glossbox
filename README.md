@@ -33,7 +33,10 @@ will also handle downloads, to replace Pressarr.
   for example `Wired/2026/03 - Wired 2026-03.pdf` or
   `Wired/2026/Summer - Wired 2026-06.pdf`. Comic file names give the issue
   number, volume and year too: `Saga 001 (2012).cbz`,
-  `Saga #12 (of 6) (2019) (Digital).cbz`, `Batman v3 015 (2016).cbr`. Folder
+  `Saga #12 (of 6) (2019) (Digital).cbz`, `Batman v3 015 (2016).cbr`.
+  Magazines named `<Title> - <date>` (`Esquire - 2012-05.pdf`,
+  `Time - May 2012.pdf`) give the title and date, and month names work
+  anywhere in a name (`Time Sept. 1999.pdf`). Folder
   names give the series: an ordering number at the front is dropped
   (`01. Batman`, `02) Robin`, `[03] Nightwing` → Batman, Robin, Nightwing), an
   `Annual` (or `Annuals`) subfolder becomes "<series> Annual", and files in
@@ -128,6 +131,8 @@ will also handle downloads, to replace Pressarr.
     comic libraries with all of them.
   - **Folder previews:** a folder uses `folder.jpg` / `cover.jpg` /
     `poster.jpg` (or `.png`) if present, otherwise the newest issue's cover.
+    Wide or square pictures, such as publisher logos, are shown whole on a
+    cover-shaped card in their own background colour instead of being cropped.
     The **⋮** button on a folder tile (on hover; always shown on touch
     screens) opens a picker for that folder:
     - **Choose:** Automatic, latest cover, first cover, a **collage** of the
@@ -318,11 +323,32 @@ explanation.
 | `GLOSSBOX_BACKUP_INCLUDE_COVERS` | `false` | Also back up cover thumbnails |
 | `GLOSSBOX_PAGE_CACHE_MB` | `1024` | Disk space for the reader's page cache in `config/cache/pages`; oldest removed first; `0` = off |
 | `GLOSSBOX_METADATA_SOURCES` | all six | Online sources that may be used, comma-separated: `metron`, `comicvine`, `gcd`, `wikidata`, `internetarchive`, `googlebooks` |
+| `GLOSSBOX_METADATA_OCR` | `true` | When matching a magazine with no date in its name or PDF text, read the date off its cover with OCR (ocrs). `false` = never. Give the container 2 GB of memory with this on (see below) |
 | `GLOSSBOX_METADATA_AUTO` | `true` | Match new files automatically (certain matches only). `false` turns it off everywhere; per library on Admin → Metadata |
 | `GLOSSBOX_METRON_API_TOKEN` | *(empty)* | API token from your free Metron account (profile → API Tokens). Needed for Metron |
 | `GLOSSBOX_COMICVINE_API_KEY` | *(empty)* | Your free Comic Vine API key. Needed for Comic Vine |
 | `GLOSSBOX_GCD_USERNAME` / `GLOSSBOX_GCD_PASSWORD` | *(empty)* | Optional Grand Comics Database login (raises its hourly limit) |
 | `GLOSSBOX_GOOGLE_BOOKS_API_KEY` | *(empty)* | Google Books API key. Needed for Google Books (without one it refuses almost every request) |
+
+### Memory and CPU limits
+
+Two more settings in `.env` are read by `docker-compose.yml` itself, not by
+Glossbox, and cap what the container may use:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GLOSSBOX_MEMORY_LIMIT` | `2g` | Most memory the container may use (Docker's `mem_limit`), e.g. `1g`, `1536m`, `4g` |
+| `GLOSSBOX_CPU_LIMIT` | `0` | Most CPU cores it may use (Docker's `cpus`), e.g. `2` or `1.5`; `0` = no limit |
+
+**1 GB is the minimum.** With OCR on (`GLOSSBOX_METADATA_OCR=true`, the
+default) **2 GB is recommended**, so OCR of a scanned cover running next to a
+scan and cover thumbnails doesn't run out of memory; if it does, Docker stops
+the container and it restarts. More memory than that doesn't make OCR faster:
+OCR speed comes from the CPU, so a CPU limit makes OCR (and scans) slower in
+exchange for keeping the rest of the server responsive. Glossbox logs the
+limits when it starts, warns when the memory limit is below these, and shows
+them on Admin → Metadata. After changing either, run `docker compose up -d`
+to apply it.
 
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
@@ -381,6 +407,23 @@ now** on Admin → Metadata to work through a library on purpose. Because each
 site limits requests, a big library takes a while: each comic needs two
 requests (search, then details), so Metron alone manages about 500 comics an
 hour and about 2,000 a day. The matcher pauses while a backup is restored.
+
+**Magazines are matched by date.** A different month counts strongly against a
+result, and a record that only has a year (the Internet Archive often dates a
+whole year as 1 January) can't be the automatic match for a monthly issue.
+When a magazine's file name has no month, Glossbox reads the date from the
+text inside the PDF (most digital magazines have it on the cover), and for
+scans with no text, from the cover picture with OCR (ocrs, included in
+the image; turn off with `GLOSSBOX_METADATA_OCR=false`). What's read is kept,
+so each file is read once, and it only guides the search; it isn't saved as
+the issue's date unless a match says so.
+
+**Covers are compared.** When results are close, or to double-check a
+magazine match, Glossbox fetches the best results' cover pictures and compares
+them with your file's own cover. The same cover lifts a result's score (and
+can make it the certain match); a clearly different one lowers it. Results
+show "same cover as your file" or "different cover". Searches on the Match
+tab compare the top five results.
 
 **In the log:** each automatic match gets a line ("Matched … on Metron (score
 96)"); review and no-match results are summed up every 10 minutes; a site
@@ -454,6 +497,22 @@ Glossbox writes readable logs to the `logs` folder next to your compose file
 - Keep `GLOSSBOX_LOG_LEVEL` on `info` unless you are chasing a problem.
 - If the folder is missing or not writable, Glossbox logs to the console only,
   and the Logs page shows a warning.
+
+**Checking OCR and memory.** At start Glossbox logs the container's memory and
+CPU limits (`Container resources: ...`), warns when memory is below the
+recommendation, and warns when OCR is on but ocrs or its models are missing.
+Each OCR logs the file, how long it took and the date it found, e.g.
+`Read the cover of Time/1999/Time.pdf with OCR in 4.2s: found 1999-09`. A
+failed OCR is a warning with ocrs's own error; if ocrs was killed (usually by
+the memory limit) it says "most likely out of memory". If the whole container
+runs out of memory, Docker stops it before Glossbox can log anything and it
+restarts; to check after an unexpected restart:
+
+```
+docker inspect glossbox --format '{{.State.OOMKilled}}'
+```
+
+`true` means it ran out of memory: raise `GLOSSBOX_MEMORY_LIMIT`.
 
 ## Backups and restore
 

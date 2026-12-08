@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from glossbox import db
-from glossbox.metadata import sidecar, store
+from glossbox.metadata import covers, covertext, sidecar, store
 from glossbox.metadata.base import (
     Candidate,
     Query,
@@ -66,6 +66,7 @@ def query_for(item: dict) -> Query:
         month=item.get("month"),
         title=item.get("title") or "",
         publisher=item.get("publisher") or "",
+        kind=item.get("lib_kind") or item.get("kind") or "",
     )
 
 
@@ -124,15 +125,25 @@ class Metadata:
     # -- searching ------------------------------------------------------------
 
     def search(
-        self, kind: str, query: Query, names: list[str] | None = None
+        self,
+        kind: str,
+        query: Query,
+        names: list[str] | None = None,
+        cover: Path | None = None,
     ) -> tuple[dict[str, list[Candidate]], dict[str, str]]:
+        """Search the sites. With `cover` (the file's own cover), the best few
+        results' covers are compared with it and their scores adjusted."""
         results: dict[str, list[Candidate]] = {}
         errors: dict[str, str] = {}
+        query.kind = query.kind or kind
         for source in self.for_kind(kind):
             if names and source.name not in names:
                 continue
             try:
-                results[source.name] = rank(query, source.search(query))[:15]
+                ranked = rank(query, source.search(query))
+                if cover is not None and covers.compare(cover, ranked, limit=5):
+                    ranked = rank(query, ranked)
+                results[source.name] = ranked[:15]
             except SourceError as exc:
                 errors[source.name] = str(exc)
                 self._log_site_error(str(exc))
@@ -223,6 +234,75 @@ class Metadata:
                 (library_id, series),
             )
         ]
+
+    # -- the file's own cover and the words on it ----------------------------
+
+    def cover_path(self, item: dict) -> Path | None:
+        """The file's cover picture (a chosen replacement wins)."""
+        from glossbox import art
+
+        override = art.item_override(self.settings.art_dir, item.get("item_id") or item["id"])
+        if override.is_file():
+            return override
+        name = item.get("cover_file")
+        if name and name != "override":
+            path = self.settings.covers_dir / name
+            return path if path.is_file() else None
+        return None
+
+    def cover_words(self, item: dict) -> tuple[str, str]:
+        """(method, text) read from the cover; read once, then kept."""
+        item_id = item.get("item_id") or item["id"]
+        conn = self._conn()
+        try:
+            hit = covertext.cached(conn, item_id)
+            if hit:
+                return hit
+            lib = conn.execute(
+                "SELECT path FROM libraries WHERE id = ?", (item["library_id"],)
+            ).fetchone()
+            if lib is None:
+                return "none", ""
+            started = time.monotonic()
+            method, text = covertext.read(
+                Path(lib["path"]) / item["rel_path"], self.settings.metadata_ocr
+            )
+            covertext.store(conn, item_id, method, text)
+            if method == "ocr":
+                found = covertext.hints(text, item.get("year"))
+                if found.get("month"):
+                    date = f"found {found['year']}-{found['month']:02d}"
+                elif found.get("year"):
+                    date = f"found {found['year']}"
+                else:
+                    date = "no date found"
+                issue = f", issue {found['issue']}" if found.get("issue") else ""
+                log.info(
+                    "Read the cover of %s with OCR in %.1fs: %s%s",
+                    item["rel_path"],
+                    time.monotonic() - started,
+                    date,
+                    issue,
+                )
+            return method, text
+        finally:
+            conn.close()
+
+    def fill_from_cover(self, item: dict, query: Query) -> str | None:
+        """For a magazine missing its month or year, use the words on its cover.
+        Returns how they were read ("pdf", "ocr") if they helped."""
+        if query.kind != "magazine" or (query.year and query.month):
+            return None
+        if not str(item.get("rel_path", "")).lower().endswith(".pdf"):
+            return None
+        method, text = self.cover_words(item)
+        found = covertext.hints(text, query.year) if text else {}
+        if not found:
+            return None
+        query.year = query.year or found.get("year")
+        query.month = query.month or found.get("month")
+        query.issue = query.issue or found.get("issue", "")
+        return method
 
     def save_edit(self, item_id: int, fields: dict, lists: dict[str, list[str]]) -> dict:
         """Save what was typed on the Edit tab. Only fields that differ from
@@ -609,6 +689,8 @@ class Metadata:
         if item.get("pin_source") and item.get("pin_series"):
             return self._process_pinned(item)
         query = query_for(item)
+        self.fill_from_cover(item, query)
+        own_cover = self.cover_path(item)
         if not (query.series or query.title):
             self._mark(item_id, "none", note="no series or title to search for")
             self._record(item, "none", note="no series or title to search for")
@@ -645,6 +727,14 @@ class Metadata:
                 continue
             tried.add(source.name)
             best = certain(ranked)
+            # Compare covers when it is close, and double-check a magazine's
+            # "certain" match (same name and month can still be another edition).
+            unsure = best is None and ranked and ranked[0].score >= MIN_REVIEW_SCORE
+            if (unsure or (best is not None and query.kind == "magazine")) and covers.compare(
+                own_cover, ranked, limit=3
+            ):
+                ranked = rank(query, ranked)
+                best = certain(ranked)
             if best is not None:
                 try:
                     self._apply_record(item_id, source, best.source_id, "auto", best.score)

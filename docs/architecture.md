@@ -189,6 +189,44 @@ key>.jpg`; collages are cached in `config/cache/folder-art`. `config/art` is in
 every backup. Downloads (`art.fetch_image`) only reach public hosts: the
 address and every redirect are resolved and refused if not globally routable.
 
+## Magazine matching
+
+`Query.kind` is the library kind. For magazines, `base.score` gives +20 for
+the same month and −25 for a different one, −15 when the candidate has no
+month or a year-only date (`YYYY`, `YYYY-01-01`), and issue numbers count ±10
+instead of ±30, so name + year + month reaches 95 (certain) only for the right
+month. `Candidate.cover_bonus` is added last: `metadata/covers.py` computes a
+64-bit difference hash of the file's cover (thumbnail or chosen cover) and of
+a result's cover picture (downloaded with `art.fetch_image`, cached in memory);
+12 bits or fewer apart = +25, 26 or more = −20. The matcher compares the top
+three when nothing is certain but the best scores 50+, and re-checks a
+magazine's certain match. `metadata/covertext.py` fills a missing year/month
+(and issue) for magazine PDFs from the text of the first two pages
+(pypdfium2), or, with no text, from OCR of page one rendered 1600 px wide
+with ocrs (`ocrs --detect-model /opt/ocrs/text-detection.onnx --rec-model
+/opt/ocrs/text-recognition.onnx <png>`, 90 s limit; the model paths are always
+given, so ocrs never downloads anything). `covertext.ocr_engine()` returns
+None, and OCR is skipped, when the program or a model file is missing. Dates
+in other years than the folder's are ignored. Results are kept in `item_text`
+(migration v7).
+
+**OCR in the image.** The Dockerfile has a build stage
+(`rust:<pinned>-slim-trixie`) that runs `cargo install ocrs-cli --version
+<pinned> --locked`; only the `ocrs` binary is copied into the final image. The
+two models are added with `ADD --checksum=sha256:...` from a fixed Hugging
+Face commit, and `docker/ocr-selftest.py` runs during the build: it draws
+"MAY 2012" and fails the build unless ocrs reads it back.
+
+**Container limits.** `docker-compose.yml` sets `mem_limit` and `cpus` from
+`GLOSSBOX_MEMORY_LIMIT` / `GLOSSBOX_CPU_LIMIT`. `resources.py` reads them back
+from the cgroup (`memory.max` and `cpu.max`, or the cgroup v1 files), logs
+them at `serve` start, warns below 1 GB (2 GB with OCR on), and Admin →
+Metadata shows them. `serve` also warns when OCR is on but
+`covertext.ocr_engine()` is None, and `ocr_text` logs that once per process.
+`Metadata.cover_words` logs each fresh OCR with its duration and the date
+`covertext.hints` found; an ocrs exit by SIGKILL (-9) is reported as "most
+likely out of memory".
+
 ## Online metadata
 
 - **Tables (migration v4):** `item_links (item_id, source, source_id, url)`

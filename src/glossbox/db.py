@@ -161,6 +161,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE items ADD COLUMN fingerprint TEXT;
     CREATE INDEX items_size ON items (library_id, size);
     """,
+    # v7: words read from a file's cover (PDF text or OCR), read once and kept,
+    # used to fill in a missing date or issue number when matching.
+    """
+    CREATE TABLE item_text (
+        item_id  INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+        method   TEXT NOT NULL,
+        text     TEXT NOT NULL,
+        read_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    """,
 ]
 
 

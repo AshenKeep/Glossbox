@@ -3,7 +3,7 @@ filters readers are offered."""
 
 from __future__ import annotations
 
-from glossbox.browse import FILTER_HELP, FILTERS, SORT_HELP, SORT_LABELS, VIEWS
+from glossbox.browse import FILTER_HELP, FILTERS, SORT_HELP, SORT_LABELS, VIEWS, view_help
 from glossbox.layout import e
 
 
@@ -19,7 +19,8 @@ def _check(name: str, value: str, on: bool, label: str, help_text: str, note: st
 def _library_card(lib: dict, config: dict, available: set[str]) -> str:
     lib_id = int(lib["id"])
     view_rows = []
-    for key, (label, desc) in VIEWS.items():
+    for key, (label, _desc) in VIEWS.items():
+        desc = view_help(key, lib.get("kind"))
         on = key in config["enabled"]
         default = key == config["default"]
         view_rows.append(

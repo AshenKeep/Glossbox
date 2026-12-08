@@ -63,6 +63,30 @@ VIEWS: dict[str, tuple[str, str]] = {
 }
 DEFAULT_VIEW = "folders"
 
+# The same descriptions with comic examples, for comic libraries.
+COMIC_VIEW_HELP = {
+    "folders": "Browse the folders exactly as they are laid out on your drive, "
+    "for example DC Comics → Batman → each issue.",
+    "titles": "Issues grouped by the series stored inside each file, for example "
+    "Batman, then by year. Issues saved in the wrong folder still show up under the "
+    "right series.",
+    "series": "Every folder that holds issues becomes its own series, however deep it "
+    "sits, for example “Batman Annual” inside Batman.",
+    "publishers": "Pick a publisher, for example DC Comics, then one of its series, then "
+    "a year. Uses the publisher stored in each file.",
+    "years": "Pick a year to see everything released that year, for example every "
+    "Superman issue from 1993.",
+    "issues": "Every issue in the library in one big grid.",
+}
+
+
+def view_help(view: str, kind: str | None) -> str:
+    """A view's description, with examples that fit the kind of library."""
+    if kind == "comic" and view in COMIC_VIEW_HELP:
+        return COMIC_VIEW_HELP[view]
+    return VIEWS[view][1]
+
+
 SORT_LABELS = {
     "number": "Issue number",
     "volume": "Volume, then issue number",
@@ -621,7 +645,7 @@ class Page:
             return ""
         links = "".join(
             f"<a class='{'on' if v == self.view else ''}' href='{e(self.url(view=v))}' "
-            f"title='{e(VIEWS[v][1])}'>{e(VIEWS[v][0])}</a>"
+            f"title='{e(view_help(v, self.lib.get('kind')))}'>{e(VIEWS[v][0])}</a>"
             for v in self.config["enabled"]
         )
         return f"<nav class=tabs aria-label='Browse by'>{links}</nav>"

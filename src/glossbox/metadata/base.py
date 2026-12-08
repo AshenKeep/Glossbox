@@ -43,6 +43,7 @@ class Query:
     month: int | None = None
     title: str = ""
     publisher: str = ""
+    kind: str = ""  # "magazine" or "comic": magazines are matched by date, not number
 
 
 @dataclass
@@ -62,6 +63,7 @@ class Candidate:
     url: str = ""
     note: str = ""
     score: int = 0
+    cover_bonus: int = 0  # from comparing its cover with the file's first page
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -239,9 +241,12 @@ def score(query: Query, cand: Candidate) -> int:
     # Name: up to 50.
     name = similarity(query.series or query.title, cand.series or cand.label)
     points += 50 * name
-    # Issue number: 30, or a penalty if both are known and differ.
+    magazine = query.kind == "magazine"
+    # Issue number: 30, or a penalty if both are known and differ. Magazine
+    # issue numbers are often missing or counted differently, so they weigh less.
     if query.issue and cand.issue:
-        points += 30 if norm_issue(query.issue) == norm_issue(cand.issue) else -30
+        same = norm_issue(query.issue) == norm_issue(cand.issue)
+        points += (10 if same else -10) if magazine else (30 if same else -30)
     elif not query.issue:
         points += 10
     # Year: 15 exact, 8 one year off, penalty if far off.
@@ -250,10 +255,26 @@ def score(query: Query, cand: Candidate) -> int:
         points += 15 if gap == 0 else 8 if gap == 1 else -15
     else:
         points += 5
-    # Month: 5.
-    if query.month and cand.month and query.year == cand.year:
+    if magazine and query.month:
+        # A magazine is one issue a month (or week): the month decides. A record
+        # with only a year ("2012", or "2012-01-01" standing in for it) can't be
+        # the certain match for a May issue.
+        if cand.month and not year_only(cand):
+            points += 20 if query.month == cand.month else -25
+        else:
+            points -= 15
+    elif query.month and cand.month and query.year == cand.year:
         points += 5 if query.month == cand.month else 0
+    points += cand.cover_bonus
     return max(0, min(100, round(points)))
+
+
+def year_only(cand: Candidate) -> bool:
+    """True when a candidate's date is really just a year."""
+    date = (cand.date or "").strip()
+    if not date or re.fullmatch(r"\d{4}", date):
+        return True
+    return bool(re.fullmatch(r"\d{4}-01-01(?:T00:00:00Z?)?", date))
 
 
 def rank(query: Query, candidates: list[Candidate]) -> list[Candidate]:
