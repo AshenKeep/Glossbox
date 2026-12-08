@@ -4,6 +4,49 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.4] - 2026-12-08
+
+### Added
+- **Move detection.** A file moved or renamed within a library keeps its item
+  number, cover, online matches, hand edits and review-list entry. Recognised
+  by size plus a small content fingerprint (or, for entries from before this
+  version that have none yet, the modified time; the file name breaks ties;
+  unclear cases are treated as new). Fingerprints for existing entries are
+  filled in over the next normal scans, 1,000 at a time.
+- **Scan reports** list moved files (old → new) and added files, and count
+  "Moved".
+- **Tabs in the issue pop-up and issue page:** Details, **Edit** (change any
+  detail by hand; wins over the file and matches and survives rescans),
+  **Cover** (upload, paste a link, or search the metadata sites or Google
+  Images; back to the file's own cover any time) and **Match** (search and
+  pick a match without leaving the pop-up).
+- **Folder preview picker:** a ⋮ button on each folder tile. Automatic,
+  latest cover, first cover, a 2×2 collage, any one issue's cover, a cover or
+  publisher logo found on the metadata sites (Wikidata, Comic Vine), a link,
+  or an upload. Pictures are stored in `config/art` and included in backups.
+- **Folder path and Back button:** a clearer path at the top of every folder,
+  ending with the current folder, and ← Back going up one folder.
+- **Matcher in the log:** one line per automatic match, a 10-minute summary of
+  review and no-match results, and site errors (such as a rejected token) as
+  warnings, once an hour at most.
+
+### Changed
+- **Sort choices are remembered per folder** (and per title, publisher and
+  year). The top level keeps its own choice, so A–Z there no longer changes
+  the inside of every magazine. A folder you haven't set follows the nearest
+  folder above it that you have. Choices from earlier versions aren't carried
+  over.
+- **Magazine issues are listed newest first** by default.
+- **Series names from folders:** ordering numbers are dropped (`01. Batman` →
+  Batman), `Annual` subfolders become "<series> Annual", and files in
+  `Specials`, `One-Shots`, `TPB` and similar folders take their name from the
+  file or the folder above. A file named just `01.cbz` gets issue 01. Existing
+  entries are updated on the next scan without reading the files.
+- Folder art without a `folder.jpg` now shows the newest cover from anywhere
+  inside the folder (also on the folder-art address).
+- The Matcher panel's update requests are no longer written to the access log.
+- Database migration v6 (a fingerprint column).
+
 ## [0.2.3] - 2026-12-06
 
 ### Changed

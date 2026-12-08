@@ -91,6 +91,60 @@ def comic_name(stem: str) -> tuple[str, str, str | None, int | None] | None:
     return name, num, volume, year
 
 
+# "01. Batman", "02) Batman Eternal", "[03] Robin", "04 - Nightwing": a number
+# at the front that is only there to order folders.
+_ORDER_PREFIX = re.compile(r"^\s*(?:\[\d{1,3}\]|\(\d{1,3}\)|\d{1,3}\s*[.)]|\d{1,3}\s+-)\s*")
+# Subfolders that hold extras for the series above them. Annuals are their own
+# series on the comic sites ("Batman Annual"); the rest belong to the series
+# above or are named by the file itself.
+_ANNUAL_FOLDERS = {"annual", "annuals"}
+_EXTRA_FOLDERS = {
+    "special",
+    "specials",
+    "one-shot",
+    "one-shots",
+    "one shot",
+    "one shots",
+    "oneshots",
+    "extras",
+    "extra",
+    "tpb",
+    "tpbs",
+    "trades",
+    "trade paperbacks",
+    "collections",
+    "hardcover",
+    "hardcovers",
+    "hc",
+    "omnibus",
+    "variants",
+    "covers",
+    "misc",
+}
+
+
+def clean_folder_name(name: str) -> str:
+    """Folder name without an ordering number at the front ("01. Batman" -> "Batman")."""
+    cleaned = _ORDER_PREFIX.sub("", name).strip()
+    return cleaned or name.strip()
+
+
+def series_from_folders(dirs: list[str]) -> str | None:
+    """The series name a file's folders suggest."""
+    if not dirs:
+        return None
+    last = dirs[-1].strip().lower()
+    if len(dirs) >= 2 and last in _ANNUAL_FOLDERS:
+        return f"{clean_folder_name(dirs[-2])} Annual"
+    if len(dirs) >= 2 and last in _EXTRA_FOLDERS:
+        return clean_folder_name(dirs[-2])
+    return clean_folder_name(dirs[-1])
+
+
+def is_extras_folder(name: str) -> bool:
+    return name.strip().lower() in _EXTRA_FOLDERS
+
+
 def hints_from_path(rel_path: str) -> ItemMeta:
     path = PurePosixPath(rel_path)
     dirs = list(path.parent.parts) if str(path.parent) != "." else []
@@ -106,9 +160,9 @@ def hints_from_path(rel_path: str) -> ItemMeta:
     if year_index is not None:
         meta.year = int(dirs[year_index])
         if year_index > 0:
-            meta.series = dirs[year_index - 1]
+            meta.series = series_from_folders(dirs[:year_index])
     elif dirs:
-        meta.series = dirs[-1]
+        meta.series = series_from_folders(dirs)
 
     # "03 - Wired 2026-03" -> issue "03", rest "Wired 2026-03"
     rest = stem
@@ -127,6 +181,8 @@ def hints_from_path(rel_path: str) -> ItemMeta:
             meta.issue = prefix
             rest = remainder.strip()
 
+    if not meta.issue and re.fullmatch(r"#?\d{1,4}(?:\.\d{1,2})?", stem.strip()):
+        meta.issue = stem.strip().lstrip("#")  # a file named just "01.cbz"
     comic = None if meta.issue else comic_name(stem)
     if comic:
         name, number, volume, comic_year = comic
@@ -134,7 +190,7 @@ def hints_from_path(rel_path: str) -> ItemMeta:
         meta.volume = volume
         if comic_year and not meta.year:
             meta.year = comic_year
-        if meta.series is None:
+        if meta.series is None or (dirs and is_extras_folder(dirs[-1])):
             meta.series = name
 
     date = _DATE.search(rest) or _DATE.search(stem)

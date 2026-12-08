@@ -33,9 +33,26 @@ will also handle downloads, to replace Pressarr.
   for example `Wired/2026/03 - Wired 2026-03.pdf` or
   `Wired/2026/Summer - Wired 2026-06.pdf`. Comic file names give the issue
   number, volume and year too: `Saga 001 (2012).cbz`,
-  `Saga #12 (of 6) (2019) (Digital).cbz`, `Batman v3 015 (2016).cbr`. The
-  naming format will be configurable from the admin page later.
+  `Saga #12 (of 6) (2019) (Digital).cbz`, `Batman v3 015 (2016).cbr`. Folder
+  names give the series: an ordering number at the front is dropped
+  (`01. Batman`, `02) Robin`, `[03] Nightwing` → Batman, Robin, Nightwing), an
+  `Annual` (or `Annuals`) subfolder becomes "<series> Annual", and files in
+  `Specials`, `One-Shots`, `TPB`, `Trades` and similar subfolders are named by
+  their file name or the series folder above. Folders keep showing their
+  real names. The naming format will be configurable from the admin page later.
 - Rescans are quick: unchanged files (same size and modified time) are skipped.
+- **Moved or renamed files keep their entry.** When a file disappears from one
+  place and the same file turns up elsewhere in the same library during a
+  scan, it keeps its item number (links still work), cover, online matches,
+  hand edits and review-list entry; only its path, and the details that come
+  from folders, change. The same file means: same size, then the same content
+  fingerprint (a hash of the size, start and end of the file), or, for entries
+  scanned before 0.2.4 that have no fingerprint yet, the same modified time.
+  If two files could fit, the file name decides; if it still isn't clear, it
+  is treated as removed plus new rather than guessed. Fingerprints for older
+  entries are filled in on normal scans, 1,000 files at a time. A file moved to
+  another library starts fresh. Scan reports list moved files (old → new) and
+  added files.
 - **Libraries scan at the same time**, each on its own, so a long comics scan
   no longer holds up your magazines. The same library never scans twice at
   once.
@@ -83,13 +100,21 @@ will also handle downloads, to replace Pressarr.
     | **Years** | Pick a year to see everything released that year |
     | **All issues** | Every issue in the library in one big grid |
 
-  - **Sorting:** lists of issues go by issue number when the files have
-    numbers that don't repeat (most comics), otherwise by release date, oldest
-    first. Grids of titles, folders or years go by release date, newest
-    first. The **Sort** dropdown also offers volume then issue number, the
-    title stored in the file, file or folder name, publisher, page count and
-    recently added. Your choice is remembered in your browser for that
-    library, view and kind of page.
+  - **Sorting:** comic issues go by issue number when the files have numbers
+    that don't repeat, otherwise by release date, oldest first. Magazine
+    issues go newest first. Grids of titles, folders or years go by release
+    date, newest first. The **Sort** dropdown also offers volume then issue
+    number, the title stored in the file, file or folder name, publisher,
+    page count and recently added.
+  - **Your sort choice is remembered per folder** (and per title, publisher
+    or year), in your browser. The top of a library has its own choice: A–Z
+    there doesn't change the inside of a magazine. A folder you haven't set
+    follows the nearest folder above it that you have set (so sorting Time
+    oldest first also sorts its year folders and issues), and otherwise the
+    defaults above.
+  - **Folder path and Back:** the path at the top of every folder (each part
+    clickable, the current folder in bold) and a **← Back** button that goes
+    up one folder.
   - **Filters:** narrow any view by publisher, year, genre, tag, story arc,
     character, writer, artist (penciller, inker, colourist or cover artist)
     or status (reads fine / worth a look / unreadable). Active filters show
@@ -101,13 +126,39 @@ will also handle downloads, to replace Pressarr.
     offered (**Admin → Libraries → Sort options and filters**). Magazine
     libraries start with publisher, year, tag, writer and status filters;
     comic libraries with all of them.
-  - Folders use `folder.jpg` / `cover.jpg` / `poster.jpg` (or `.png`) as their
-    cover if present, otherwise the newest issue's cover.
-  - **Clicking an issue opens its details in a pop-up** over the grid: cover,
-    details, any warning or error, **Read** and **Download**. Close it with the
-    X, Esc, a click outside or the browser's Back button; you stay where you
-    were. ‹ › (or the arrow keys) step through the issues on the page. The
-    address holds `?item=`, so the link can be shared or refreshed.
+  - **Folder previews:** a folder uses `folder.jpg` / `cover.jpg` /
+    `poster.jpg` (or `.png`) if present, otherwise the newest issue's cover.
+    The **⋮** button on a folder tile (on hover; always shown on touch
+    screens) opens a picker for that folder:
+    - **Choose:** Automatic, latest cover, first cover, a **collage** of the
+      four newest covers, or any one issue's cover.
+    - **Search:** covers from the metadata sites, or **publisher logos**
+      (Wikidata, and Comic Vine with a key). **Google Images ↗** opens Google
+      in a new tab with the folder name filled in (Google has no image search
+      Glossbox can use directly); copy a picture's address from there.
+    - **Link or upload:** paste a picture's address, or upload one from your
+      computer or phone.
+
+    Chosen pictures are kept in `config/art` (the library is never written
+    to) and are included in backups. Pictures are checked and stored as JPEG
+    (up to 20 MB in). Links to this server or your local network are refused,
+    so a pasted link can't reach the NAS or router.
+  - **Clicking an issue opens its details in a pop-up** over the grid. Close
+    it with the X, Esc, a click outside or the browser's Back button; you stay
+    where you were. ‹ › (or the arrow keys) step through the issues on the
+    page. The address holds `?item=`, so the link can be shared or refreshed.
+    The pop-up (and an issue's own page) has tabs:
+    - **Details:** cover, details, any warning or error, **Read**, **Download**.
+    - **Edit:** change the title, series, issue, dates, publisher, summary,
+      creators, characters and more. What you type wins over the file and
+      online matches and stays after rescans; fields you didn't change keep
+      following the file and matches. Empty a field to drop your edit, or
+      **Undo all my edits**.
+    - **Cover:** use a different cover: upload one, paste a link, or search the
+      metadata sites (or Google Images). **Use the file's own cover** goes
+      back. The file itself is never changed.
+    - **Match:** search the metadata sites and pick a result, all inside the
+      pop-up (see [Online metadata](#online-metadata)).
 - **Web reader** for PDFs and comic archives:
   - Modes: single page, two-page spread, vertical scroll. In a spread the
     cover and any wide page (a double-page scan) show on their own, and a
@@ -304,9 +355,10 @@ ready and names anything missing. Logins and keys are only read from `.env`:
 they are never shown on a page, never written to the database, logs or scan
 reports, and never put in backups.
 
-**Matching one issue:** open the issue and press **Find metadata**. Check the
-series, issue number and year (they come from the file and its name), pick
-the sites to ask, and press **Search**. Each result shows how well it fits
+**Matching one issue:** open the issue and go to its **Match** tab (or press
+**Find metadata**). Check the series, issue number and year (they come from
+the file and its name), pick the sites to ask, and press **Search**; results
+appear in the pop-up. Each result shows how well it fits
 (out of 100) and a link to the record on the site; **Use this** saves it. The
 issue's details then show **Online records** with links back to each site (the
 credit Comic Vine and GCD ask for). **Remove** takes the details off again and
@@ -329,6 +381,12 @@ now** on Admin → Metadata to work through a library on purpose. Because each
 site limits requests, a big library takes a while: each comic needs two
 requests (search, then details), so Metron alone manages about 500 comics an
 hour and about 2,000 a day. The matcher pauses while a backup is restored.
+
+**In the log:** each automatic match gets a line ("Matched … on Metron (score
+96)"); review and no-match results are summed up every 10 minutes; a site
+refusing (for example a wrong token, HTTP 401) is logged as a warning, the
+same message at most once an hour. The Matcher panel's update requests are
+left out of the access log.
 
 **When a site says "too many requests"**, Glossbox leaves that site alone for
 as long as the site asks, or else 1 minute, then 2, 4, 8... up to 6 hours if
@@ -405,6 +463,7 @@ keeps the newest 7. Each backup is one zip in the backups folder:
 - `glossbox.db`: a consistent snapshot, taken with SQLite's online backup, so
   it is safe while Glossbox is running and scanning.
 - `manifest.json`: Glossbox version, schema version, time, and counts.
+- `art/`: pictures you chose (issue covers and folder previews).
 - `covers/`: only with `GLOSSBOX_BACKUP_INCLUDE_COVERS=true`. Covers are left
   out by default because a rescan rebuilds them.
 
@@ -474,6 +533,14 @@ user that can write to that share only.
 | PUT | `/api/v1/libraries/{id}/metadata/settings` | JSON `{"auto": true, "sidecar": false}` |
 | POST | `/api/v1/metadata/queue/clear` | JSON `{"status": "none"}` (or `error`, `skipped`): clear those entries |
 | GET | `/api/v1/metadata` | Sources (ready or what is missing, never the values), queue counts, matcher state |
+| GET | `/item/{id}/panel` | The issue pop-up (Details, Edit, Cover, Match tabs) as an HTML fragment |
+| POST | `/api/v1/items/{id}/edit` | Hand edits: JSON `{"fields": {"publisher": "DC"}, "lists": {"writer": ["Tom King"]}}` |
+| POST | `/api/v1/items/{id}/cover` | Use a picture from a link: JSON `{"url": "https://…"}` |
+| POST | `/api/v1/items/{id}/cover/upload` | Use an uploaded picture (the request body is the image) |
+| POST | `/api/v1/items/{id}/cover/reset` | Back to the file's own cover |
+| GET | `/library/{id}/folder-art?path=&preview=` | A folder's preview picture (or a preview of one choice) |
+| POST | `/api/v1/libraries/{id}/folder-art` | Folder preview: JSON `{"path": "Time", "mode": "collage"}`; modes `auto`, `latest`, `first`, `collage`, `issue` (+ `item_id`), `image` (+ `url`) |
+| POST | `/api/v1/libraries/{id}/folder-art/upload?path=` | Folder preview from an uploaded picture |
 | GET | `/api/v1/metadata/status` | Live matcher status: progress and time left, each site's pause and request use, recent activity, next files |
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |

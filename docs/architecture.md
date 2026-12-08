@@ -33,6 +33,8 @@
 | `src/glossbox/browse.py` | The four browse views (folders, titles, series folders, all issues) and their per-library settings |
 | `src/glossbox/librarypages.py` | Admin → Libraries: which views each library offers |
 | `src/glossbox/metadata/` | Online metadata: `http.py` (requests, pacing, key redaction), `base.py` (types, scoring), `comics.py` (Metron, Comic Vine, GCD), `magazines.py` (Wikidata, Internet Archive, Google Books), `store.py` (save, re-apply, undo), `sidecar.py` (`.xml` files), `service.py` (search, apply, background matcher) |
+| `src/glossbox/art.py` | Chosen pictures: storing, safe downloads (public hosts only), issue cover overrides, folder preview choices, collages |
+| `src/glossbox/artpages.py` | The issue tabs (Details, Edit, Cover, Match) and the folder preview picker |
 | `src/glossbox/metadatapages.py` | Find metadata, Match a series, Admin → Metadata |
 | `src/glossbox/static/metadata.js` | The live matcher panel (Admin → Metadata) and its short version (Admin → Status) |
 | `src/glossbox/ui.py` | The issue details page |
@@ -150,6 +152,42 @@ The `meta_source` column records where an item's metadata came from
   because they have nothing more to give.
   Version 3 reads issue numbers from comic-style file names; files already
   indexed get them from their name alone, without being read again.
+
+## Moves, renames and fingerprints
+
+`items.fingerprint` (migration v6) is a SHA-1 of the file size plus its first
+and last 16 KB. It is written whenever a file is read, and filled in for
+older entries on normal scans (1,000 a scan). Before indexing, a scan pairs
+entries whose path vanished with files that are new to the index
+(`scanner.find_moves`): same size, then equal fingerprints when the old entry
+has one, else modified times within a second; if several fit, the same file
+name decides; anything still ambiguous is left as removed + added. A paired
+entry gets its `rel_path` updated (keeping its id, so `item_meta` rows aside,
+everything keyed by item id stays: covers, online records, hand edits, queue
+entries) and is then re-read so folder-derived fields follow the new path.
+
+## Sort memory
+
+Browse pages set a scope (`Page.set_scope`): the folder path, `title:<name>`,
+`publisher:<name>` or `year:<n>`; "" is the top of the library. The chosen
+sort is a cookie `glossbox_sort_<library>_<view>_<level>_<scope key>` (scope
+key = "root" or 12 hex of SHA-1). Lookup goes this scope, then parent
+folders (where a choice for either level counts), never the root's. Defaults:
+comic issues by number when usable, else oldest first; magazine issues newest
+first; grids newest first.
+
+## Hand edits and chosen pictures
+
+The Edit tab stores only changed fields in an `item_external` row with source
+`manual`, applied after title-level and issue-level records, so it always
+wins and survives re-reads and new matches. A replacement issue cover is
+`config/art/items/<id>.jpg`, served by `/api/v1/items/{id}/cover` in place of
+the thumbnail; `cover_file = 'override'` marks items whose file has no cover of
+its own. Folder preview choices are settings `folderart.<library>.<path key>`;
+uploaded or downloaded folder pictures are `config/art/folders/<library>/<path
+key>.jpg`; collages are cached in `config/cache/folder-art`. `config/art` is in
+every backup. Downloads (`art.fetch_image`) only reach public hosts: the
+address and every redirect are resolved and refused if not globally routable.
 
 ## Online metadata
 

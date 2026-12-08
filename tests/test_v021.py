@@ -678,7 +678,7 @@ def test_find_metadata_page_and_apply(lib, web):
     client = TestClient(create_app(lib, start_scheduler=False))
     item = _item(lib, "Rangers 001")
     page = client.get(f"/item/{item['id']}").text
-    assert f"/item/{item['id']}/metadata" in page
+    assert "data-goto-tab=match" in page and "data-tab='match'" in page
     # Opening the page doesn't search; pressing Search does.
     calls = len(web.calls)
     first = client.get(f"/item/{item['id']}/metadata")

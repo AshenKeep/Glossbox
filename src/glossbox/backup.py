@@ -6,6 +6,7 @@ A backup is one zip file in GLOSSBOX_BACKUP_DIR (default /backups):
       glossbox.db      consistent snapshot, taken with SQLite's online backup
                        API, so it is safe while Glossbox is running and scanning
       manifest.json    Glossbox version, schema version, when, item counts
+      art/...          pictures you chose: issue covers and folder previews
       covers/...       only if GLOSSBOX_BACKUP_INCLUDE_COVERS=true
 
 Covers are left out by default: a rescan rebuilds them, and they can run to
@@ -158,6 +159,13 @@ def create_backup(settings: Settings) -> BackupInfo:
             with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr("manifest.json", json.dumps(manifest, indent=2))
                 zf.write(snapshot, "glossbox.db")
+                if settings.art_dir.is_dir():
+                    for pic in settings.art_dir.rglob("*.jpg"):
+                        zf.write(
+                            pic,
+                            "art/" + pic.relative_to(settings.art_dir).as_posix(),
+                            compress_type=zipfile.ZIP_STORED,
+                        )
                 if settings.backup_include_covers and settings.covers_dir.is_dir():
                     for cover in settings.covers_dir.rglob("*.jpg"):
                         # JPEGs are already compressed; store them as-is.
@@ -241,14 +249,14 @@ def restore_backup(settings: Settings, name: str) -> Path:
         with zf.open("glossbox.db") as src, settings.db_path.open("wb") as dst:
             shutil.copyfileobj(src, dst)
 
-        if any(n.startswith("covers/") for n in names):
+        for folder, base in (("covers", settings.covers_dir), ("art", settings.art_dir)):
             for member in zf.namelist():
-                if not member.startswith("covers/") or member.endswith("/"):
+                if not member.startswith(folder + "/") or member.endswith("/"):
                     continue
-                rel = Path(member).relative_to("covers")
-                if ".." in rel.parts:
+                rel = Path(member).relative_to(folder)
+                if ".." in rel.parts or rel.is_absolute():
                     continue
-                target = settings.covers_dir / rel
+                target = base / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(member) as src, target.open("wb") as dst:
                     shutil.copyfileobj(src, dst)

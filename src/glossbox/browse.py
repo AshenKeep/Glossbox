@@ -23,6 +23,7 @@ and are kept while moving between folders, views and pages.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -403,8 +404,15 @@ def _item_tile(row: dict, label: str, sub: str = "") -> str:
     )
 
 
-def _group_tile(href: str, name: str, sub: str, cover_row: dict | None, n: int, art=None) -> str:
+def _group_tile(
+    href: str, name: str, sub: str, cover_row: dict | None, n: int, art=None, menu=None
+) -> str:
     count = f"<span class='badge count-badge'>{n:,}</span>" if n > 1 else ""
+    if menu:
+        count += (
+            f"<button type=button class=tile-menu data-art-picker='{e(menu)}' "
+            f"title='Change the preview' aria-label='Change the preview for {e(name)}'>⋮</button>"
+        )
     cover = _cover(
         cover_row["id"] if cover_row else None,
         bool(cover_row and cover_row["has_cover"]),
@@ -544,6 +552,14 @@ class Page:
         self.options = options or {}
         self.sort = "released"
         self.chosen: tuple[str, str, bool] | None = None
+        # Which folder, title, publisher or year this page shows ("" = the top
+        # of the library). Sort choices are remembered per scope; a folder
+        # without its own choice uses the nearest parent folder's, but never
+        # the top level's.
+        self.scope = ""
+
+    def set_scope(self, scope: str) -> None:
+        self.scope = scope.strip("/")
 
     # -- sorting
 
@@ -558,16 +574,30 @@ class Page:
             self.sort = self.requested_sort
             self.chosen = (level, self.sort, True)
             return self.sort
-        remembered = self.remembered.get(level)
-        if remembered in allowed:
+        remembered = None
+        other = "issues" if level == "groups" else "groups"
+        for scope in scope_chain(self.scope):
+            # A parent folder's choice also covers the folders and issues in
+            # it (e.g. a magazine's sort carries into its year folders).
+            levels = (level,) if scope == self.scope else (level, other)
+            for lv in levels:
+                value = self.remembered.get(f"{lv}_{scope_key(scope)}")
+                if value in allowed:
+                    remembered = value
+                    break
+            if remembered:
+                break
+        if remembered:
             self.sort = remembered
         else:
-            if level == "issues" and issues is not None and numbers_usable(issues):
+            magazine = self.lib.get("kind") == "magazine"
+            if level == "issues" and not magazine and issues is not None and numbers_usable(issues):
                 wanted = ("number", "released-asc")
             elif level == "issues":
-                wanted = ("released-asc",)
+                # Magazines: newest issue first. Comics without usable numbers: oldest first.
+                wanted = ("released",) if magazine else ("released-asc",)
             else:
-                wanted = ("released",)
+                wanted = ("released",)  # grids: newest first
             self.sort = next((s for s in wanted if s in allowed), allowed[0])
         self.chosen = (level, self.sort, False)
         return self.sort
@@ -730,11 +760,24 @@ class Page:
             pager = f"<nav class=pager>{''.join(parts)}</nav>"
         crumb_html = ""
         if crumbs:
+            # The path to this page, ending with this page itself, and a Back
+            # button one level up (the last link in the path).
             bits = [
                 f"<a href='{e(href)}'>{e(label)}</a>" if href else f"<span>{e(label)}</span>"
                 for label, href in crumbs
             ]
-            crumb_html = f"<div class=crumbs>{' / '.join(bits)}</div>"
+            bits.append(f"<span class=here aria-current=page>{e(title)}</span>")
+            up = next((href for _label, href in reversed(crumbs) if href), None)
+            back = (
+                f"<a class='btn back' href='{e(up)}' title='Up one level'>&larr; Back</a>"
+                if up
+                else ""
+            )
+            sep = "<span class=sep aria-hidden=true>›</span>"
+            crumb_html = (
+                f"<nav class=pathbar aria-label='Folder path'>{back}"
+                f"<div class=crumbs>{sep.join(bits)}</div></nav>"
+            )
         if not shown and self.filters:
             empty = "Nothing matches these filters."
         grid = (
@@ -775,6 +818,24 @@ def match_button(lib_id: int, rows: list[dict]) -> str:
         {"series": name, "year": years.get(name, "")}
     )
     return f"<a class=btn href='{e(href)}' title='Look this series up online'>Find metadata</a>"
+
+
+def scope_chain(scope: str) -> list[str]:
+    """Where to look for a remembered sort: this scope, then its parent
+    folders, but not the top of the library (that has its own choice)."""
+    if not scope:
+        return [""]
+    if ":" in scope.split("/", 1)[0]:
+        return [scope]  # titles, publishers, years: no parents
+    parts = scope.split("/")
+    return ["/".join(parts[:i]) for i in range(len(parts), 0, -1)]
+
+
+def scope_key(scope: str) -> str:
+    """Short, cookie-safe name for a scope."""
+    if not scope:
+        return "root"
+    return hashlib.sha1(scope.encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def _plural(n: int, one: str, many: str | None = None) -> str:
@@ -826,9 +887,11 @@ def folders_page(
     pg: Page,
     path: str = "",
     art_url: Callable[[str], str | None] = lambda _p: None,
+    menu_url: Callable[[str], str | None] = lambda _p: None,
 ) -> str | None:
     path = path.strip("/")
     prefix = f"{path}/" if path else ""
+    pg.set_scope(path)
     if pg.q:
         return _search(conn, pg, prefix)
     rows = _items(conn, pg, prefix)
@@ -868,6 +931,7 @@ def folders_page(
                 f["cover"],
                 len(f["items"]),
                 art=art_url(sub_path),
+                menu=menu_url(sub_path),
             )
         )
     for r in files:
@@ -910,6 +974,7 @@ def series_folders_page(conn: sqlite3.Connection, pg: Page, path: str | None = N
 
     if path is not None:  # one series: the files directly in that folder
         path = path.strip("/")
+        pg.set_scope(path)
         items = groups.get(path)
         if not items and not pg.filters:
             return None
@@ -1005,6 +1070,7 @@ def title_url(lib_id: int, name: str, year: int | None = None, filters: dict | N
 
 
 def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) -> str | None:
+    pg.set_scope(f"title:{name}" + (f"|{year}" if year is not None else ""))
     """One title: its years (if it spans several), or the issues of one year."""
     where, more = filter_sql({k: v for k, v in pg.filters.items() if k != "year"})
     items = [
@@ -1084,6 +1150,7 @@ def publishers_page(conn: sqlite3.Connection, pg: Page) -> str:
         return _search(conn, pg)
     rows = _items(conn, pg, extra=f", {TITLE_KEY} AS tkey")
     if "publisher" in pg.filters:
+        pg.set_scope(f"publisher:{pg.filters['publisher']}")
         tiles, n = _title_tiles(pg, rows)
         label = pg._filter_label("publisher", pg.filters["publisher"])
         others = {f"f_{k}": v for k, v in pg.filters.items() if k != "publisher"}
@@ -1133,6 +1200,7 @@ def years_page(conn: sqlite3.Connection, pg: Page) -> str:
     rows = _items(conn, pg, extra=f", {TITLE_KEY} AS tkey")
     kind = pg.lib["kind"]
     if "year" in pg.filters:
+        pg.set_scope(f"year:{pg.filters['year']}")
         sort = pg.pick_sort("issues", rows)
         if sort in ("name", "name-desc"):
             rows.sort(

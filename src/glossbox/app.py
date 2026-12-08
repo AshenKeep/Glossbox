@@ -11,8 +11,10 @@ Glossbox serves plain HTTP. HTTPS is the job of a reverse proxy in front of it
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -26,6 +28,8 @@ from pydantic import BaseModel
 
 from glossbox import (
     __version__,
+    art,
+    artpages,
     backup,
     backuppages,
     browse,
@@ -72,6 +76,54 @@ FOLDER_ART = ("folder.jpg", "folder.png", "cover.jpg", "cover.png", "poster.jpg"
 FOLDER_ART_TTL = 600  # seconds to remember whether a folder has art
 LIB_COOKIE = "glossbox_library"
 COOKIE_AGE = 365 * 24 * 3600
+
+
+EDITABLE_FIELDS = {
+    "title",
+    "series",
+    "issue",
+    "volume",
+    "year",
+    "month",
+    "release_date",
+    "publisher",
+    "imprint",
+    "book_format",
+    "age_rating",
+    "language",
+    "summary",
+}
+EDITABLE_LISTS = {
+    "writer",
+    "penciller",
+    "inker",
+    "colorist",
+    "letterer",
+    "cover_artist",
+    "editor",
+    "genre",
+    "tag",
+    "story_arc",
+    "character",
+    "team",
+    "location",
+}
+
+
+class EditBody(BaseModel):
+    fields: dict[str, str] = {}
+    lists: dict[str, list[str]] = {}
+
+
+class PictureLink(BaseModel):
+    url: str
+
+
+class FolderArtChoice(BaseModel):
+    path: str = ""
+    mode: str
+    item_id: int | None = None
+    url: str | None = None
 
 
 class MetadataPick(BaseModel):
@@ -307,22 +359,26 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             response.set_cookie(view_cookie(lib_id), view, max_age=COOKIE_AGE, samesite="lax")
         return response
 
-    def sort_cookie(lib_id: int, view: str, level: str) -> str:
-        return f"glossbox_sort_{int(lib_id)}_{view}_{level}"
+    def sort_cookie(lib_id: int, view: str, level: str, scope: str = "") -> str:
+        return f"glossbox_sort_{int(lib_id)}_{view}_{level}_{browse.scope_key(scope)}"
 
     def remembered_sorts(request: Request, lib_id: int, view: str) -> dict[str, str]:
-        out = {}
-        for level in browse.LEVELS:
-            value = request.cookies.get(sort_cookie(lib_id, view, level))
-            if value:
-                out[level] = value
-        return out
+        """Every remembered sort for this library and view, keyed "level_scopekey"."""
+        prefix = f"glossbox_sort_{int(lib_id)}_{view}_"
+        return {
+            name[len(prefix) :]: value
+            for name, value in request.cookies.items()
+            if name.startswith(prefix) and name.count("_") >= 5
+        }
 
     def remember_sort(response: Response, pg: browse.Page) -> Response:
         if pg.chosen and pg.chosen[2]:
             level, sort, _ = pg.chosen
             response.set_cookie(
-                sort_cookie(pg.lib["id"], pg.view, level), sort, max_age=COOKIE_AGE, samesite="lax"
+                sort_cookie(pg.lib["id"], pg.view, level, pg.scope),
+                sort,
+                max_age=COOKIE_AGE,
+                samesite="lax",
             )
         return response
 
@@ -382,16 +438,30 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         config = lib_config(library_id)
         chosen = browse.resolve_view(config, view, request.cookies.get(view_cookie(library_id)))
 
+        c0 = db.connect(settings.db_path)
+        try:
+            choices = art.all_folder_choices(c0, library_id)
+        finally:
+            c0.close()
+
         def art_url(rel_dir: str) -> str | None:
+            choice = choices.get(art.path_key(rel_dir))
+            if choice:
+                return f"/library/{int(lib['id'])}/folder-art?" + urlencode(
+                    {"path": rel_dir, "v": art.choice_version(choice)}
+                )
             if folder_art(lib, rel_dir) is None:
                 return None
             return f"/library/{int(lib['id'])}/folder-art?" + urlencode({"path": rel_dir})
+
+        def menu_url(rel_dir: str) -> str:
+            return f"/library/{int(lib['id'])}/folder-art/picker?" + urlencode({"path": rel_dir})
 
         c = db.connect(settings.db_path)
         try:
             pg = make_page(request, lib, config, chosen, sort, page, q, c)
             if chosen == "folders":
-                body = browse.folders_page(c, pg, path or "", art_url)
+                body = browse.folders_page(c, pg, path or "", art_url, menu_url)
             elif chosen == "series":
                 body = browse.series_folders_page(c, pg, None if path is None else path)
             elif chosen == "titles":
@@ -410,13 +480,76 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         response = wrap(title, body, current_library=lib, search=q)
         return remember_sort(remember(response, library_id, chosen), pg)
 
+    def cover_path(item_id: int, cover_file: str | None) -> Path | None:
+        override = art.item_override(settings.art_dir, item_id)
+        if override.is_file():
+            return override
+        if cover_file and cover_file != "override":
+            path = settings.covers_dir / cover_file
+            return path if path.is_file() else None
+        return None
+
+    def folder_picture(
+        lib: dict, rel_dir: str, mode: str, choice: dict | None = None
+    ) -> Path | None:
+        """The picture a folder shows for a preview choice (None = nothing to show)."""
+        conn = db.connect(settings.db_path)
+        try:
+            if mode == "auto":
+                found = folder_art(lib, rel_dir)
+                if found:
+                    return found
+                mode = "latest"
+            if mode == "image":
+                pic = art.folder_image(settings.art_dir, lib["id"], rel_dir)
+                return pic if pic.is_file() else None
+            if mode == "issue" and choice and choice.get("item_id"):
+                row = conn.execute(
+                    "SELECT id, cover_file FROM items WHERE id = ?", (int(choice["item_id"]),)
+                ).fetchone()
+                return cover_path(row["id"], row["cover_file"]) if row else None
+            rows = art.folder_items(conn, lib["id"], rel_dir)
+            if not rows:
+                return None
+            if mode == "first":
+                rows = list(reversed(rows))
+            if mode == "collage":
+                paths = [p for p in (cover_path(r["id"], r["cover_file"]) for r in rows[:4]) if p]
+                if not paths:
+                    return None
+                stamp = hashlib.sha1(
+                    "|".join(f"{p}:{p.stat().st_mtime}" for p in paths).encode(),
+                    usedforsecurity=False,
+                ).hexdigest()[:16]
+                target = settings.config_dir / "cache" / "folder-art" / f"{lib['id']}-{stamp}.jpg"
+                if not target.is_file():
+                    art.collage(paths, target)
+                return target
+            return cover_path(rows[0]["id"], rows[0]["cover_file"])
+        finally:
+            conn.close()
+
     @app.get("/library/{library_id}/folder-art", include_in_schema=False)
-    def folder_art_file(library_id: int, path: str = "") -> FileResponse:
+    def folder_art_file(
+        library_id: int, path: str = "", preview: str | None = None
+    ) -> FileResponse:
+        """A folder's preview picture, as chosen (or a preview of one choice)."""
         lib = get_library(library_id)
-        art = folder_art(lib, path.strip("/"))
-        if art is None:
-            raise HTTPException(status_code=404, detail="no folder art")
-        return FileResponse(art, headers={"Cache-Control": "private, max-age=3600"})
+        rel_dir = path.strip("/")
+        c = db.connect(settings.db_path)
+        try:
+            choice = art.get_folder_choice(c, library_id, rel_dir)
+        finally:
+            c.close()
+        mode = preview if preview in art.FOLDER_MODES else choice["mode"]
+        picture = folder_picture(lib, rel_dir, mode, choice)
+        if picture is None:
+            raise HTTPException(status_code=404, detail="no picture for this folder")
+        return FileResponse(
+            picture,
+            media_type="image/jpeg" if picture.suffix == ".jpg" else None,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     @app.get("/library/{library_id}/series", response_class=HTMLResponse, include_in_schema=False)
     def title_view(
@@ -449,7 +582,13 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         crumbs = browse.item_crumbs(item, lib, view)
         return HTMLResponse(
             ui.item_panel(
-                item, lib, crumbs, item_meta(item_id), config["filters"], item_links(item_id)
+                item,
+                lib,
+                crumbs,
+                item_meta(item_id),
+                config["filters"],
+                item_links(item_id),
+                wrap=lambda details: tabbed(item, lib, details),
             )
         )
 
@@ -462,9 +601,258 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         crumbs = browse.item_crumbs(item, lib, view)
         title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
         body = ui.item_page(
-            item, lib, crumbs, item_meta(item_id), config["filters"], item_links(item_id)
+            item,
+            lib,
+            crumbs,
+            item_meta(item_id),
+            config["filters"],
+            item_links(item_id),
+            wrap=lambda details: tabbed(item, lib, details),
         )
         return remember(wrap(title, body, current_library=lib), lib["id"])
+
+    def tabbed(item: dict, lib: dict, details_html: str) -> str:
+        """Details, Edit, Cover and Match tabs for an issue."""
+        item_id = int(item["id"])
+        c = db.connect(settings.db_path)
+        try:
+            manual = meta_store.manual_record(c, item_id)
+        finally:
+            c.close()
+        edited = set(manual.fields) | set(manual.extra) if manual else set()
+        sources = [s for s in metadata.sources.values() if lib["kind"] in s.kinds]
+        query = " ".join(
+            str(x)
+            for x in (item.get("series") or item.get("title"), item.get("issue"), item.get("year"))
+            if x
+        )
+        return artpages.tabs(
+            item,
+            details_html,
+            artpages.edit_tab(item, item_meta(item_id), edited),
+            artpages.cover_tab(
+                item, art.item_override(settings.art_dir, item_id).is_file(), sources, query
+            ),
+            artpages.match_tab(item, lib, sources, item_links(item_id), ui.SOURCE_LABELS),
+        )
+
+    # -- issue: edit, cover, match (inside the tabs) ----------------------------------
+
+    @app.post("/api/v1/items/{item_id}/edit")
+    def edit_item(item_id: int, body: EditBody) -> dict:
+        get_item(item_id)
+        fields = {k: v for k, v in body.fields.items() if k in EDITABLE_FIELDS}
+        lists = {k: v for k, v in body.lists.items() if k in EDITABLE_LISTS}
+        for name in ("year", "month"):
+            value = (fields.get(name) or "").strip()
+            if value and not value.isdigit():
+                raise HTTPException(status_code=400, detail=f"{name} must be a number")
+        try:
+            return metadata.save_edit(item_id, fields, lists)
+        except SourceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+
+    def set_item_cover(item_id: int, data: bytes) -> dict:
+        get_item(item_id)
+        try:
+            art.save_image(data, art.item_override(settings.art_dir, item_id), max_side=1200)
+        except art.ArtError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        c = db.connect(settings.db_path)
+        try:
+            c.execute(
+                "UPDATE items SET cover_file = 'override' WHERE id = ? AND cover_file IS NULL",
+                (item_id,),
+            )
+            c.commit()
+        finally:
+            c.close()
+        return {"cover": "chosen"}
+
+    @app.post("/api/v1/items/{item_id}/cover")
+    def item_cover_from_link(item_id: int, body: PictureLink) -> dict:
+        try:
+            data = art.fetch_image(body.url)
+        except art.ArtError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        return set_item_cover(item_id, data)
+
+    @app.post("/api/v1/items/{item_id}/cover/upload")
+    async def item_cover_upload(item_id: int, request: Request) -> dict:
+        data = await request.body()
+        return set_item_cover(item_id, data)
+
+    @app.post("/api/v1/items/{item_id}/cover/reset")
+    def item_cover_reset(item_id: int) -> dict:
+        get_item(item_id)
+        art.item_override(settings.art_dir, item_id).unlink(missing_ok=True)
+        c = db.connect(settings.db_path)
+        try:
+            c.execute(
+                "UPDATE items SET cover_file = NULL WHERE id = ? AND cover_file = 'override'",
+                (item_id,),
+            )
+            c.commit()
+        finally:
+            c.close()
+        return {"cover": "from the file"}
+
+    @app.get("/item/{item_id}/cover-search", response_class=HTMLResponse, include_in_schema=False)
+    def item_cover_search(item_id: int, q: str = "", source: str = "") -> HTMLResponse:
+        item = get_item(item_id)
+        lib = get_library(item["library_id"])
+        pictures = cover_pictures(
+            lib["kind"], q or item.get("series") or "", [source] if source else None
+        )
+        return HTMLResponse(
+            artpages.picture_grid(pictures, f"/api/v1/items/{item_id}/cover", "panel:cover")
+        )
+
+    def cover_pictures(kind: str, q: str, names: list[str] | None) -> list[dict]:
+        """Covers from the metadata sites for a search like "Saga 12 2014"."""
+        words = q.strip()
+        match = re.match(r"^(.*?)(?:\s+#?(\d+[A-Za-z.]*))?(?:\s+\(?((?:19|20)\d{2})\)?)?$", words)
+        series, issue, year = (
+            (match.group(1), match.group(2), match.group(3)) if match else (words, None, None)
+        )
+        results, errors = metadata.search(
+            kind,
+            MetaQuery(series=series or words, issue=issue or "", year=int(year) if year else None),
+            names or [s.name for s in metadata.for_kind(kind, issue_level=True)],
+        )
+        pictures = []
+        for source_name, cands in results.items():
+            label = metadata.sources[source_name].label
+            for cand in cands:
+                if cand.cover_url:
+                    pictures.append({"url": cand.cover_url, "label": f"{cand.label} · {label}"})
+        if not pictures and errors:
+            raise HTTPException(status_code=502, detail="; ".join(errors.values()))
+        return pictures
+
+    @app.get("/item/{item_id}/match-results", response_class=HTMLResponse, include_in_schema=False)
+    def item_match_results(
+        item_id: int,
+        series: str = "",
+        issue: str = "",
+        year: str = "",
+        source: list[str] = Query(default=[]),  # noqa: B008
+    ) -> HTMLResponse:
+        item = get_item(item_id)
+        lib = get_library(item["library_id"])
+        sources = [s for s in metadata.sources.values() if lib["kind"] in s.kinds]
+        query = MetaQuery(
+            series=series.strip(),
+            issue=issue.strip(),
+            year=_int_or_none(year.strip()),
+            month=item.get("month"),
+        )
+        results, errors = metadata.search(lib["kind"], query, source or None)
+        return HTMLResponse(artpages.match_results(item_id, sources, results, errors))
+
+    # -- folders: preview picker ----------------------------------------------------------
+
+    @app.get(
+        "/library/{library_id}/folder-art/picker",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    def folder_art_picker(library_id: int, path: str = "") -> HTMLResponse:
+        lib = get_library(library_id)
+        rel_dir = path.strip("/")
+        c = db.connect(settings.db_path)
+        try:
+            choice = art.get_folder_choice(c, library_id, rel_dir)
+            issues = [dict(r) for r in art.folder_items(c, library_id, rel_dir)]
+        finally:
+            c.close()
+        name = rel_dir.rsplit("/", 1)[-1] or lib["name"]
+        from glossbox.pathhints import clean_folder_name
+
+        return HTMLResponse(
+            artpages.folder_picker(
+                lib,
+                rel_dir,
+                choice,
+                issues,
+                clean_folder_name(name),
+                folder_art(lib, rel_dir) is not None,
+            )
+        )
+
+    @app.get(
+        "/library/{library_id}/folder-art/search",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    def folder_art_search(
+        library_id: int, path: str = "", q: str = "", type: str = "covers"
+    ) -> HTMLResponse:  # noqa: A002
+        lib = get_library(library_id)
+        rel_dir = path.strip("/")
+        post = f"/api/v1/libraries/{library_id}/folder-art"
+        extra = {"path": rel_dir, "mode": "image"}
+        if type == "logos":
+            pictures = []
+            problems = []
+            for name in ("wikidata", "comicvine"):
+                source = metadata.sources.get(name)
+                if source is None or not source.ready:
+                    continue
+                try:
+                    pictures += source.logos(q)
+                except SourceError as exc:
+                    problems.append(str(exc))
+            if not pictures and problems:
+                raise HTTPException(status_code=502, detail="; ".join(problems))
+        else:
+            pictures = cover_pictures(lib["kind"], q, None)
+        return HTMLResponse(artpages.picture_grid(pictures, post, "art", extra))
+
+    def set_folder_picture(library_id: int, rel_dir: str, data: bytes) -> dict:
+        try:
+            art.save_image(data, art.folder_image(settings.art_dir, library_id, rel_dir))
+        except art.ArtError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        c = db.connect(settings.db_path)
+        try:
+            art.set_folder_choice(c, library_id, rel_dir, {"mode": "image", "saved": time.time()})
+        finally:
+            c.close()
+        return {"mode": "image"}
+
+    @app.post("/api/v1/libraries/{library_id}/folder-art")
+    def folder_art_choose(library_id: int, body: FolderArtChoice) -> dict:
+        get_library(library_id)
+        rel_dir = body.path.strip("/")
+        if body.mode not in art.FOLDER_MODES:
+            raise HTTPException(status_code=400, detail="unknown preview choice")
+        if body.mode == "image":
+            if not body.url:
+                raise HTTPException(status_code=400, detail="which picture? give a url")
+            try:
+                data = art.fetch_image(body.url)
+            except art.ArtError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+            return set_folder_picture(library_id, rel_dir, data)
+        choice: dict = {"mode": body.mode}
+        if body.mode == "issue":
+            if not body.item_id:
+                raise HTTPException(status_code=400, detail="which issue? give item_id")
+            choice["item_id"] = int(body.item_id)
+        c = db.connect(settings.db_path)
+        try:
+            art.set_folder_choice(c, library_id, rel_dir, choice)
+        finally:
+            c.close()
+        if body.mode == "auto":
+            art.folder_image(settings.art_dir, library_id, rel_dir).unlink(missing_ok=True)
+        return choice
+
+    @app.post("/api/v1/libraries/{library_id}/folder-art/upload")
+    async def folder_art_upload(library_id: int, request: Request, path: str = "") -> dict:
+        get_library(library_id)
+        return set_folder_picture(library_id, path.strip("/"), await request.body())
 
     def item_meta(item_id: int) -> dict[str, list[str]]:
         c = db.connect(settings.db_path)
@@ -984,6 +1372,11 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     @app.get("/api/v1/items/{item_id}/cover")
     def cover(item_id: int) -> FileResponse:
+        override = art.item_override(settings.art_dir, item_id)
+        if override.is_file():
+            return FileResponse(
+                override, media_type="image/jpeg", headers={"Cache-Control": "no-cache"}
+            )
         rows = query("SELECT cover_file FROM items WHERE id = ?", (item_id,))
         if not rows or not rows[0]["cover_file"]:
             raise HTTPException(status_code=404, detail="no cover")

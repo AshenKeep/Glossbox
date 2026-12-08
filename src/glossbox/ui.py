@@ -47,6 +47,7 @@ SOURCE_LABELS = {
     "wikidata": "Wikidata",
     "internetarchive": "Internet Archive",
     "googlebooks": "Google Books",
+    "manual": "Edited by hand",
 }
 
 
@@ -174,7 +175,7 @@ def _details(
       {alerts}
       <div class=actions>{read_btn}
         <a class='btn lg' href='/item/{item_id}/download'>{ICONS["download"]} Download</a>
-        <a class='btn lg' href='/item/{item_id}/metadata'>{ICONS["search"]} Find metadata</a>
+        <button class='btn lg' type=button data-goto-tab=match>{ICONS["search"]} Find metadata</button>
       </div>
       {summary}
       <div class=card><div class=card-body><dl class=props>{props}</dl></div></div>
@@ -190,12 +191,13 @@ def item_page(
     meta: dict[str, list[str]] | None = None,
     filters: list[str] | None = None,
     links: list[dict] | None = None,
+    wrap=None,
 ) -> str:
     """The full page for an issue (direct links). Back goes to its folder."""
     folder_url = crumbs_list[-1][1]
     back = f"<a class=btn href='{e(folder_url)}'>&larr; Back to {e(crumbs_list[-1][0])}</a>"
     details = _details(item, lib, crumbs_list, f"/item/{int(item['id'])}", meta, filters, links)
-    return f"<div class=toolbar>{back}</div>{details}"
+    return f"<div class=toolbar>{back}</div>{wrap(details) if wrap else details}"
 
 
 def item_panel(
@@ -205,6 +207,8 @@ def item_panel(
     meta: dict[str, list[str]] | None = None,
     filters: list[str] | None = None,
     links: list[dict] | None = None,
+    wrap=None,
 ) -> str:
     """The issue details for the pop-up. The page fills in the Read button's way back."""
-    return _details(item, lib, crumbs_list, crumbs_list[-1][1], meta, filters, links)
+    details = _details(item, lib, crumbs_list, crumbs_list[-1][1], meta, filters, links)
+    return wrap(details) if wrap else details

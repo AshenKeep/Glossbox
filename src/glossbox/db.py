@@ -155,6 +155,12 @@ MIGRATIONS: list[str] = [
     ALTER TABLE match_queue ADD COLUMN tried TEXT;
     CREATE INDEX match_queue_next ON match_queue (status, next_try);
     """,
+    # v6: a small content fingerprint (hash of the size, start and end of the
+    # file) so a moved or renamed file can be recognised as the same file.
+    """
+    ALTER TABLE items ADD COLUMN fingerprint TEXT;
+    CREATE INDEX items_size ON items (library_id, size);
+    """,
 ]
 
 

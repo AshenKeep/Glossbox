@@ -69,7 +69,9 @@ def _source_note(source: Source) -> str:
     return f"<span class='badge warn'>needs {e(', '.join(source.missing()))} in .env</span>"
 
 
-def _links_card(links: list[dict], undo_url: str, labels: dict[str, str]) -> str:
+def _links_card(
+    links: list[dict], undo_url: str, labels: dict[str, str], then: str = "reload"
+) -> str:
     if not links:
         return "<p class=muted>Not matched to any online record yet.</p>"
     rows = []
@@ -92,6 +94,7 @@ def _links_card(links: list[dict], undo_url: str, labels: dict[str, str]) -> str
                 {"source": link["source"]},
                 "Remove",
                 cls="btn danger",
+                then=then,
                 confirm=f"Remove the {label} details from this issue?",
             )
             if link.get("applied_at")

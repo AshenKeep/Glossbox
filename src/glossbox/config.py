@@ -127,6 +127,11 @@ class Settings:
         return self.config_dir / "covers"
 
     @property
+    def art_dir(self) -> Path:
+        """Chosen pictures: replacement issue covers and folder previews."""
+        return self.config_dir / "art"
+
+    @property
     def page_cache_dir(self) -> Path:
         return self.config_dir / "cache" / "pages"
 

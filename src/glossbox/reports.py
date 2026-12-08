@@ -60,6 +60,7 @@ def render_report(result: ScanResult, library_path: Path) -> str:
         "-" * 60,
         f"  Added      {result.added:>10,}",
         f"  Updated    {result.updated:>10,}",
+        f"  Moved      {result.moved:>10,}   (same file, new place or name)",
         f"  Removed    {result.removed:>10,}   (from the index only; files are never deleted)",
         f"  Unchanged  {result.unchanged:>10,}",
         f"  Errors     {result.errors:>10,}",
@@ -132,6 +133,25 @@ def render_report(result: ScanResult, library_path: Path) -> str:
             ]
         if len(earlier) > MAX_LISTED:
             lines.append(f"... and {len(earlier) - MAX_LISTED:,} more")
+
+    if result.moved_paths:
+        lines += [
+            "",
+            f"Moved or renamed ({len(result.moved_paths):,})",
+            "-" * 60,
+            "Same file in a new place: it keeps its entry, cover and online details.",
+            "",
+        ]
+        for old_rel, new_rel in result.moved_paths[:MAX_LISTED]:
+            lines += [f"* {old_rel}", f"    now:  {new_rel}"]
+        if len(result.moved_paths) > MAX_LISTED:
+            lines.append(f"... and {len(result.moved_paths) - MAX_LISTED:,} more")
+
+    if result.added_paths:
+        lines += ["", f"Added ({len(result.added_paths):,})", "-" * 60]
+        lines += [f"* {rel}" for rel in result.added_paths[:MAX_LISTED]]
+        if len(result.added_paths) > MAX_LISTED:
+            lines.append(f"... and {len(result.added_paths) - MAX_LISTED:,} more")
 
     if result.removed_paths:
         lines += ["", f"Removed from the index ({len(result.removed_paths):,})", "-" * 60]

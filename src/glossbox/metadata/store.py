@@ -24,6 +24,15 @@ SITE_URLS = {
 }
 
 TITLE_LEVEL = {"wikidata"}  # sources whose records cover every issue of a title
+MANUAL = "manual"  # details typed in by hand on the issue's Edit tab
+# Order records are put back after a re-read: hand edits always win.
+_ORDER = {"title": 0, "issue": 1, MANUAL: 2}
+
+
+def _rank(source: str) -> int:
+    if source == MANUAL:
+        return _ORDER[MANUAL]
+    return _ORDER["title"] if source in TITLE_LEVEL else _ORDER["issue"]
 
 
 def _value(name: str, value):
@@ -66,7 +75,7 @@ def apply_to_item(conn: sqlite3.Connection, item_id: int, record: Record) -> Non
             "INSERT OR IGNORE INTO item_meta (item_id, field, value) VALUES (?, ?, ?)",
             [(item_id, field, str(v)) for v in values[:200]],
         )
-    links = {record.source: (record.source_id, record.url)}
+    links = {} if record.source == MANUAL else {record.source: (record.source_id, record.url)}
     for source, source_id in record.links.items():
         template = SITE_URLS.get(source)
         links.setdefault(source, (source_id, template.format(source_id) if template else ""))
@@ -90,11 +99,12 @@ def save(
     any other issue-level record on the same item (one issue = one match)."""
     data = json.dumps(record.to_dict())
     for item_id in item_ids:
-        if record.source not in TITLE_LEVEL:
+        if _rank(record.source) == _ORDER["issue"]:
+            keep = (*TITLE_LEVEL, MANUAL)
             conn.execute(
                 "DELETE FROM item_external WHERE item_id = ? AND source != ? AND source NOT IN "  # noqa: S608
-                f"({', '.join('?' for _ in TITLE_LEVEL)})",
-                (item_id, record.source, *TITLE_LEVEL),
+                f"({', '.join('?' for _ in keep)})",
+                (item_id, record.source, *keep),
             )
         conn.execute(
             "INSERT INTO item_external (item_id, source, source_id, method, score, data) "
@@ -103,8 +113,14 @@ def save(
             "data = excluded.data, applied_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
             (item_id, record.source, record.source_id, method, score, data),
         )
-        apply_to_item(conn, item_id, record)
-        conn.execute("DELETE FROM match_queue WHERE item_id = ?", (item_id,))
+        if _rank(record.source) == _ORDER["issue"]:
+            # Hand edits stay on top of a new match.
+            apply_to_item(conn, item_id, record)
+            reapply_manual(conn, item_id)
+        else:
+            apply_to_item(conn, item_id, record)
+        if record.source != MANUAL:
+            conn.execute("DELETE FROM match_queue WHERE item_id = ?", (item_id,))
 
 
 def reapply(conn: sqlite3.Connection, item_id: int) -> None:
@@ -113,12 +129,27 @@ def reapply(conn: sqlite3.Connection, item_id: int) -> None:
     rows = conn.execute(
         "SELECT source, data FROM item_external WHERE item_id = ?", (item_id,)
     ).fetchall()
-    rows = sorted(rows, key=lambda r: r["source"] not in TITLE_LEVEL)
+    rows = sorted(rows, key=lambda r: _rank(r["source"]))
     for row in rows:
         try:
             apply_to_item(conn, item_id, Record.from_dict(json.loads(row["data"])))
         except (ValueError, TypeError):
             continue
+
+
+def reapply_manual(conn: sqlite3.Connection, item_id: int) -> None:
+    row = conn.execute(
+        "SELECT data FROM item_external WHERE item_id = ? AND source = ?", (item_id, MANUAL)
+    ).fetchone()
+    if row:
+        apply_to_item(conn, item_id, Record.from_dict(json.loads(row["data"])))
+
+
+def manual_record(conn: sqlite3.Connection, item_id: int) -> Record | None:
+    row = conn.execute(
+        "SELECT data FROM item_external WHERE item_id = ? AND source = ?", (item_id, MANUAL)
+    ).fetchone()
+    return Record.from_dict(json.loads(row["data"])) if row else None
 
 
 def remove(conn: sqlite3.Connection, item_id: int, source: str | None = None) -> int:

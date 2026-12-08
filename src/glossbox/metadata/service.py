@@ -99,6 +99,8 @@ class Metadata:
             "error": None,
         }
         self.activity: deque = deque(maxlen=ACTIVITY_SIZE)
+        self._summary = {"review": 0, "none": 0, "error": 0, "since": time.monotonic()}
+        self._errors_logged: dict[str, float] = {}
         self.run: dict = self._new_run()
 
     # -- sources --------------------------------------------------------------
@@ -133,6 +135,7 @@ class Metadata:
                 results[source.name] = rank(query, source.search(query))[:15]
             except SourceError as exc:
                 errors[source.name] = str(exc)
+                self._log_site_error(str(exc))
             except Exception as exc:  # noqa: BLE001 - one source must not break the page
                 log.exception("%s search failed", source.label)
                 errors[source.name] = f"unexpected error: {exc}"
@@ -157,6 +160,7 @@ class Metadata:
                 results[source.name] = sorted(found, key=lambda s: s.score, reverse=True)[:15]
             except SourceError as exc:
                 errors[source.name] = str(exc)
+                self._log_site_error(str(exc))
             except Exception as exc:  # noqa: BLE001
                 log.exception("%s series search failed", source.label)
                 errors[source.name] = f"unexpected error: {exc}"
@@ -219,6 +223,56 @@ class Metadata:
                 (library_id, series),
             )
         ]
+
+    def save_edit(self, item_id: int, fields: dict, lists: dict[str, list[str]]) -> dict:
+        """Save what was typed on the Edit tab. Only fields that differ from
+        what the issue shows now are kept as hand edits (so a later match can
+        still fill the rest); an emptied field drops its hand edit."""
+        from glossbox.browse import item_meta
+
+        conn = self._conn()
+        try:
+            item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            if item is None:
+                raise SourceError("that issue is no longer in the library")
+            current_lists = item_meta(conn, item_id)
+            old = store.manual_record(conn, item_id)
+            keep_fields = dict(old.fields) if old else {}
+            keep_lists = dict(old.extra) if old else {}
+            dropped = False
+            for name, value in fields.items():
+                value = (value or "").strip()
+                now = "" if item[name] is None else str(item[name])
+                if value == now:
+                    continue
+                if value:
+                    keep_fields[name] = value
+                elif name in keep_fields:
+                    keep_fields.pop(name)
+                    dropped = True
+            for name, values in lists.items():
+                values = [v.strip() for v in values if v.strip()]
+                if values == current_lists.get(name, []):
+                    continue
+                if values:
+                    keep_lists[name] = values
+                elif name in keep_lists:
+                    keep_lists.pop(name)
+                    dropped = True
+            if keep_fields or keep_lists:
+                record = Record(
+                    source=store.MANUAL, source_id="manual", fields=keep_fields, extra=keep_lists
+                )
+                store.save(conn, [item_id], record, "manual")
+            else:
+                store.remove(conn, item_id, store.MANUAL)
+            conn.commit()
+        finally:
+            conn.close()
+        if dropped and self.reindex:
+            self.reindex(item_id)  # put back what the file or a match says
+        self.write_sidecars([item_id])
+        return {"fields": sorted(keep_fields), "lists": sorted(keep_lists)}
 
     def undo(self, item_id: int, source: str | None = None) -> None:
         conn = self._conn()
@@ -458,6 +512,33 @@ class Metadata:
             if outcome == "waiting":
                 self._stop.wait(0.2)  # let other files have a turn
 
+    def _log_site_error(self, message: str) -> None:
+        """A site refused or failed: say so, but the same message at most once an hour."""
+        key = message[:200]
+        last = self._errors_logged.get(key)
+        if last is None or time.monotonic() - last > 3600:
+            self._errors_logged[key] = time.monotonic()
+            log.warning("Metadata lookup problem: %s", message)
+
+    def _log_outcome(self, item: dict, outcome: str, source, note, score) -> None:
+        """One log line per automatic match; the rest as a summary every 10
+        minutes; a site's error message at most once an hour."""
+        if outcome == "matched":
+            log.info("Matched %s on %s (score %s)", item.get("rel_path"), source, score)
+        elif outcome in self._summary:
+            self._summary[outcome] += 1
+        if outcome == "error" and note:
+            self._log_site_error(note)
+        due = time.monotonic() - self._summary["since"] > 600
+        if due and any(self._summary[k] for k in ("review", "none", "error")):
+            log.info(
+                "Matcher, last 10 min: %s to review, %s with no match, %s errors",
+                self._summary["review"],
+                self._summary["none"],
+                self._summary["error"],
+            )
+            self._summary.update(review=0, none=0, error=0, since=time.monotonic())
+
     def _record(
         self,
         item: dict,
@@ -481,6 +562,7 @@ class Metadata:
         if outcome in ("matched", "review", "none", "error"):
             self.run["done"] += 1
             self.run[outcome] += 1
+            self._log_outcome(item, outcome, source, note, score)
 
     def _defer(
         self, item: dict, seconds: float, pool: list[Candidate], tried: set[str], note: str
@@ -558,6 +640,7 @@ class Metadata:
                 continue
             except SourceError as exc:
                 errors.append(str(exc))
+                self._log_site_error(str(exc))
                 tried.add(source.name)
                 continue
             tried.add(source.name)

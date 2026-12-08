@@ -384,6 +384,23 @@ class ComicVine(Source):
             cover_url=self._cover(d.get("image")),
         )
 
+    def logos(self, name: str) -> list[dict]:
+        """Publisher logos from Comic Vine."""
+        rows = self._get(
+            "publishers",
+            "publishers/",
+            {"filter": f"name:{name}", "field_list": "id,name,image", "limit": 10},
+        ).get("results", [])
+        out = []
+        for r in rows:
+            image = r.get("image") or {}
+            url = image.get("original_url") or image.get("medium_url")
+            if url:
+                out.append(
+                    {"url": url, "thumb": image.get("small_url") or url, "label": r.get("name", "")}
+                )
+        return out
+
     def search_series(self, name: str, year: int | None = None) -> list[SeriesCandidate]:
         rows = self._get(
             "volumes",

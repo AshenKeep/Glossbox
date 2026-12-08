@@ -177,7 +177,8 @@ def test_folder_art(two_libs: Settings):
         r = client.get(f"/library/{mags}/folder-art", params={"path": "Time"})
         assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
         assert (
-            client.get(f"/library/{mags}/folder-art", params={"path": "Wired"}).status_code == 404
+            # no folder.jpg: the newest cover in the folder (since 0.2.4)
+            client.get(f"/library/{mags}/folder-art", params={"path": "Wired"}).status_code == 200
         )
         assert (
             client.get(f"/library/{mags}/folder-art", params={"path": "../.."}).status_code == 404
@@ -217,14 +218,13 @@ def _order(html: str, *labels: str) -> list[int]:
 
 
 def test_issue_lists_default_to_release_date_when_numbers_repeat(two_libs: Settings):
-    # Magazine file names give issue "01", "02"... which repeat every year,
-    # so a title's issues across years go by release date, oldest first.
+    # Magazines list their issues newest first (since 0.2.4).
     mags = _lib_id(two_libs, "Magazines")
     with TestClient(create_app(two_libs)) as client:
         page = client.get(f"/library/{mags}", params={"view": "issues"}).text
-        assert "selected>Release date, oldest first" in page
+        assert "selected>Release date, newest first" in page
         a, b, c = _order(page, "January 1985", "February 1985", "January 1986")
-        assert a < b < c
+        assert a > b > c
 
 
 def test_issue_lists_default_to_issue_number(tmp_path: Path):
@@ -273,10 +273,10 @@ def test_sort_choice_is_remembered_per_view_and_kind_of_page(two_libs: Settings)
         again = client.get(f"/library/{mags}", params={"view": "folders"}).text
         assert "selected>Name A–Z" in again
         assert again.index(">Time<") < again.index(">Wired<")
-        # an issue list in the same view keeps its own default: inside one year
-        # the numbers 01, 02... don't repeat, so issue number order is used
+        # an issue list in the same view keeps its own default: magazines
+        # list issues newest first
         year = client.get(f"/library/{mags}", params={"view": "folders", "path": "Time/1985"}).text
-        assert "selected>Issue number" in year
+        assert "selected>Release date, newest first" in year
         # another view is not affected
         titles = client.get(f"/library/{mags}", params={"view": "titles"}).text
         assert "selected>Release date, newest first" in titles

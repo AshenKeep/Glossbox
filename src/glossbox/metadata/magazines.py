@@ -12,6 +12,7 @@ There is no open database that lists every issue of current magazines, so:
 from __future__ import annotations
 
 import re
+import urllib.parse
 
 from glossbox.metadata.base import (
     Candidate,
@@ -150,6 +151,31 @@ class Wikidata(Source):
             )
             for s in self.search_series(query.series or query.title)
         ]
+
+    def logos(self, name: str) -> list[dict]:
+        """Logos (Wikidata's "logo image") of things with this name, such as a
+        publisher. Pictures live on Wikimedia Commons; ?width= asks Commons for
+        a PNG, which also works for SVG logos."""
+        hits = self._api(
+            {
+                "action": "wbsearchentities",
+                "search": name,
+                "language": "en",
+                "type": "item",
+                "limit": 10,
+            }
+        ).get("search", [])
+        entities = self._entities([h["id"] for h in hits if h.get("id")], props="claims")
+        out = []
+        for hit in hits:
+            for filename in self._claims(entities.get(hit.get("id"), {}), "P154"):
+                file = urllib.parse.quote(str(filename).replace(" ", "_"))
+                base = f"https://commons.wikimedia.org/wiki/Special:FilePath/{file}"
+                label = " – ".join(x for x in (hit.get("label"), hit.get("description")) if x)
+                out.append(
+                    {"url": f"{base}?width=800", "thumb": f"{base}?width=240", "label": label}
+                )
+        return out
 
     def series_record(self, series_id: str) -> Record:
         if not re.fullmatch(r"Q\d+", series_id):

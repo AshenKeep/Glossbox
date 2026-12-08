@@ -25,6 +25,7 @@ _COMPONENTS = {
     "glossbox.scanner": "SCAN",
     "glossbox.reports": "SCAN",
     "glossbox.backup": "BACKUP",
+    "glossbox.metadata": "META",
     "glossbox.app": "APP",
     "glossbox": "APP",
     "uvicorn.access": "WEB",
@@ -35,8 +36,9 @@ _COMPONENTS = {
 _NOISY = ("PIL", "pypdfium2", "libarchive", "multipart", "asyncio", "httpx", "httpcore")
 
 # Request paths never written to the access log: health checks, and the
-# status page's progress polling (every 2 seconds during a scan).
-_QUIET_PATHS = ("/healthz", "/favicon.ico", "/api/v1/stats")
+# status page's progress polling (every 2 seconds during a scan) and the
+# metadata matcher panel's (every 3 seconds while Admin → Metadata is open).
+_QUIET_PATHS = ("/healthz", "/favicon.ico", "/api/v1/stats", "/api/v1/metadata/status")
 
 
 class _ComponentFilter(logging.Filter):

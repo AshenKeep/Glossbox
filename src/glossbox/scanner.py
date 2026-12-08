@@ -8,6 +8,7 @@ Files that have disappeared are removed from the index (never from disk).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import sqlite3
@@ -17,7 +18,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from glossbox import db
 from glossbox.config import Settings
@@ -74,6 +75,9 @@ class ScanResult:
     # (relative path, warning) for files read successfully but needing attention
     warnings: list[tuple[str, str]] = field(default_factory=list)
     removed_paths: list[str] = field(default_factory=list)
+    added_paths: list[str] = field(default_factory=list)
+    moved: int = 0
+    moved_paths: list[tuple[str, str]] = field(default_factory=list)
     # Library-wide state after the scan (not only the files read this time):
     # items, unreadable [(rel, error, size)], warnings [(rel, warning)].
     totals: dict = field(default_factory=dict)
@@ -82,14 +86,23 @@ class ScanResult:
 
     @property
     def changed(self) -> bool:
-        return bool(self.added or self.updated or self.removed or self.errors or self.warnings)
+        return bool(
+            self.added or self.updated or self.removed or self.moved or self.errors or self.warnings
+        )
 
 
 # Bump when the scanner starts storing new metadata.
 # v2: a normal scan re-read, once, files with ComicInfo or PDF info inside.
 # v3: issue numbers from comic-style file names ("Saga 001 (2012)"); filled in
 #     from the name alone for files already indexed, without reading them.
-META_VERSION = 3
+# v4: series names from folders lose ordering numbers ("01. Batman" -> "Batman")
+#     and "Annual" subfolders become "<series> Annual"; also from the name alone.
+META_VERSION = 4
+
+# Move detection: fingerprints of files indexed before 0.2.4 are filled in a
+# few at a time on normal scans (each needs a small read of the file).
+FINGERPRINT_BACKFILL = 1000
+FINGERPRINT_BYTES = 16 * 1024
 EMBEDDED_ONLY = ("imprint", "age_rating", "language", "book_format")
 
 
@@ -105,14 +118,75 @@ def needs_name_refresh(existing: sqlite3.Row) -> bool:
 
 
 def refresh_from_name(conn: sqlite3.Connection, existing: sqlite3.Row, rel: str) -> None:
-    """Fill issue, volume, year and series from the file name where still empty.
-    Used once after upgrading, for files already in the library."""
+    """Update what the path says, without reading the file. Used once after
+    upgrading, for files already in the library. Issue, volume and year are
+    only filled where empty; the series is replaced when it came from the
+    folders (not from metadata inside the file or a .xml next to it)."""
     hints = hints_from_path(rel)
+    source = existing["meta_source"] or ""
+    from_path = not any(s in source for s in ("comicinfo", "opf", "sidecar"))
+    series_sql = "series = COALESCE(?, series)" if from_path else "series = COALESCE(series, ?)"
     conn.execute(
-        "UPDATE items SET issue = COALESCE(issue, ?), volume = COALESCE(volume, ?), "
-        "year = COALESCE(year, ?), series = COALESCE(series, ?), meta_version = ? WHERE id = ?",
+        "UPDATE items SET issue = COALESCE(issue, ?), volume = COALESCE(volume, ?), "  # noqa: S608
+        f"year = COALESCE(year, ?), {series_sql}, meta_version = ? WHERE id = ?",
         (hints.issue, hints.volume, hints.year, hints.series, META_VERSION, existing["id"]),
     )
+    meta_store.reapply(conn, existing["id"])
+
+
+def fingerprint(full: Path, size: int) -> str | None:
+    """Hash of a file's size, first and last 16 KB: enough to tell files apart
+    and recognise one that moved, without reading it all."""
+    try:
+        with open(full, "rb") as handle:
+            head = handle.read(FINGERPRINT_BYTES)
+            tail = b""
+            if size > FINGERPRINT_BYTES * 2:
+                handle.seek(size - FINGERPRINT_BYTES)
+                tail = handle.read(FINGERPRINT_BYTES)
+    except OSError:
+        return None
+    digest = hashlib.sha1(usedforsecurity=False)
+    digest.update(str(size).encode())
+    digest.update(head)
+    digest.update(tail)
+    return digest.hexdigest()
+
+
+def find_moves(
+    missing: list[sqlite3.Row],
+    new_files: list[tuple[Path, str, os.stat_result]],
+) -> list[tuple[sqlite3.Row, Path, str, os.stat_result]]:
+    """Pair index entries whose file vanished with new files that are the same
+    file somewhere else. Size must match; then the fingerprint decides if the
+    old entry has one, else the modified time (and the file name if two still
+    fit). Anything unclear is left alone (treated as removed + new)."""
+    by_size: dict[int, list[sqlite3.Row]] = {}
+    for row in missing:
+        by_size.setdefault(row["size"], []).append(row)
+    used: set[int] = set()
+    moves = []
+    for full, rel, stat in new_files:
+        candidates = [r for r in by_size.get(stat.st_size, []) if r["id"] not in used]
+        if not candidates:
+            continue
+        with_fp = [r for r in candidates if r["fingerprint"]]
+        fp = fingerprint(full, stat.st_size) if with_fp else None
+        if fp:
+            fitting = [r for r in with_fp if r["fingerprint"] == fp]
+        else:
+            fitting = [
+                r
+                for r in candidates
+                if not r["fingerprint"] and abs(r["mtime"] - stat.st_mtime) < 1
+            ]
+        if len(fitting) > 1:
+            name = PurePosixPath(rel).name
+            fitting = [r for r in fitting if PurePosixPath(r["rel_path"]).name == name]
+        if len(fitting) == 1:
+            used.add(fitting[0]["id"])
+            moves.append((fitting[0], full, rel, stat))
+    return moves
 
 
 def merge_meta(embedded: ItemMeta, hints: ItemMeta) -> dict[str, object]:
@@ -480,13 +554,14 @@ class Scanner:
         known = {
             row["rel_path"]: row
             for row in conn.execute(
-                "SELECT id, rel_path, size, mtime, cover_file, error, meta_source, meta_version "
-                "FROM items "
+                "SELECT id, rel_path, size, mtime, cover_file, error, meta_source, meta_version, "
+                "fingerprint FROM items "
                 "WHERE library_id = ?",
                 (lib["id"],),
             )
         }
         seen: set[str] = set()
+        moved_to: set[str] = set()
 
         # List everything first (checking each file as its folder is listed) so
         # progress can show "x of y".
@@ -505,6 +580,32 @@ class Scanner:
         p.update(total=len(files), counting=False, started=now, samples=deque([(now, 0)]))
         next_log = now + PROGRESS_LOG_SECONDS
 
+        # Files that moved or were renamed within the library keep their entry.
+        listed = {rel for _full, rel, st in files if not isinstance(st, OSError)}
+        missing_rows = [row for rel, row in known.items() if rel not in listed]
+        if missing_rows and listed:
+            new_files = [
+                (full, rel, st)
+                for full, rel, st in files
+                if rel not in known and not isinstance(st, OSError)
+            ]
+            for row, _full, rel, _st in find_moves(missing_rows, new_files):
+                conn.execute("UPDATE items SET rel_path = ? WHERE id = ?", (rel, row["id"]))
+                moved_row = conn.execute(
+                    "SELECT id, rel_path, size, mtime, cover_file, error, meta_source, "
+                    "meta_version, fingerprint FROM items WHERE id = ?",
+                    (row["id"],),
+                ).fetchone()
+                del known[row["rel_path"]]
+                known[rel] = moved_row
+                result.moved += 1
+                result.moved_paths.append((row["rel_path"], rel))
+                moved_to.add(rel)
+            conn.commit()
+            if result.moved:
+                log.info("%s: %s file(s) moved or renamed", lib["name"], f"{result.moved:,}")
+        backfill = FINGERPRINT_BACKFILL
+
         for done, (full, rel, stat) in enumerate(files, start=1):
             self._tick(p, done)
             if time.monotonic() >= next_log:
@@ -522,10 +623,26 @@ class Scanner:
                 and existing["size"] == stat.st_size
                 and abs(existing["mtime"] - stat.st_mtime) < 0.001
             )
+            if rel in moved_to:
+                # Same file, new place: re-read it so the folder-based details
+                # (series, year...) follow the new path. Its entry, cover and
+                # online matches stay.
+                self._index_file(conn, lib["id"], full, rel, stat, existing, result, moved=True)
+                conn.commit()
+                p["read"] += 1
+                continue
             if unchanged and mode == "normal" and not needs_refresh(existing):
                 if needs_name_refresh(existing):
                     refresh_from_name(conn, existing, rel)
                     conn.commit()
+                if not existing["fingerprint"] and backfill > 0:
+                    backfill -= 1
+                    conn.execute(
+                        "UPDATE items SET fingerprint = ? WHERE id = ?",
+                        (fingerprint(full, stat.st_size), existing["id"]),
+                    )
+                    if backfill % 100 == 0:
+                        conn.commit()
                 result.unchanged += 1
                 continue
             if unchanged and mode == "retry-failed" and not existing["error"]:
@@ -572,10 +689,11 @@ class Scanner:
             except Exception:  # noqa: BLE001 - matching must never break a scan
                 log.exception("Could not queue new files for metadata matching")
         log.info(
-            "%s finished: %s added, %s updated, %s removed, %s unchanged, %s errors (%s)",
+            "%s finished: %s added, %s updated, %s moved, %s removed, %s unchanged, %s errors (%s)",
             lib["name"],
             f"{result.added:,}",
             f"{result.updated:,}",
+            f"{result.moved:,}",
             f"{result.removed:,}",
             f"{result.unchanged:,}",
             f"{result.errors:,}",
@@ -592,6 +710,7 @@ class Scanner:
         stat: os.stat_result,
         existing: sqlite3.Row | None,
         result: ScanResult,
+        moved: bool = False,
     ) -> None:
         hints = hints_from_path(rel)
         error = None
@@ -617,6 +736,7 @@ class Scanner:
             "warning": embedded.warning,
             "meta_version": META_VERSION,
             "scanned_at": _now(),
+            "fingerprint": fingerprint(full, stat.st_size),
         }
         columns = list(values)
         placeholders = ", ".join("?" for _ in columns)
@@ -641,6 +761,8 @@ class Scanner:
                 log.warning("Could not save cover for %s: %s", full, exc)
         elif existing is not None:
             delete_cover(self.settings.covers_dir, existing["cover_file"])
+        if cover_file is None and (self.settings.art_dir / "items" / f"{item_id}.jpg").is_file():
+            cover_file = "override"  # no cover inside, but one was chosen for it
         conn.execute("UPDATE items SET cover_file = ? WHERE id = ?", (cover_file, item_id))
         conn.execute("DELETE FROM item_meta WHERE item_id = ?", (item_id,))
         conn.executemany(
@@ -657,8 +779,11 @@ class Scanner:
             result.errors += 1
             result.failures.append((rel, error, stat.st_size))
             log.warning("Could not read %s - %s", rel, explain(error))
-        if existing is None:
+        if moved:
+            pass  # counted when the move was found
+        elif existing is None:
             result.added += 1
+            result.added_paths.append(rel)
             if not error:
                 result.new_ids.append(item_id)
         else:
