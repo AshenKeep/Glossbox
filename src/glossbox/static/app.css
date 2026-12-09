@@ -222,7 +222,7 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
 }
 .tile .corner { position: absolute; top: .4rem; right: .4rem; }
 .tile .count-badge {
-  position: absolute; bottom: .4rem; right: .4rem;
+  position: absolute; top: .4rem; right: .4rem; z-index: 2;
   background: rgba(0, 0, 0, .7); color: #fff; border: 0;
 }
 .tile .name {
@@ -434,7 +434,9 @@ html.modal-open { overflow: hidden; }
 /* Edit tab */
 .edit-form { display: grid; gap: 1rem; }
 .edit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .8rem; }
-.edit-form label { display: grid; gap: .3rem; font-weight: 600; font-size: .88rem; }
+.edit-form label { display: grid; gap: .3rem; font-weight: 600; font-size: .88rem; align-content: start;
+  position: relative; }
+.edit-form label > .badge { position: absolute; top: -.1rem; right: 0; font-size: .68rem; }
 .edit-form label.wide { grid-column: 1 / -1; }
 .edit-form input, .edit-form textarea, .pic-search input, .pic-search select, .url-form input {
   padding: .5rem .65rem; border: 1px solid var(--border); border-radius: 8px;
@@ -473,7 +475,7 @@ html.modal-open { overflow: hidden; }
 .preset img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; background: var(--surface); }
 .preset span { font-size: .78rem; }
 .tile .cover { position: relative; }
-.tile-menu { position: absolute; top: .35rem; left: .35rem; width: 2rem; height: 2rem; border-radius: 50%;
+.tile-menu { position: absolute; z-index: 3; bottom: .35rem; right: .35rem; width: 2rem; height: 2rem; border-radius: 50%;
   border: 0; background: rgba(0, 0, 0, .6); color: #fff; font-size: 1.2rem; line-height: 1; cursor: pointer;
   opacity: 0; transition: opacity .15s; }
 .tile:hover .tile-menu, .tile-menu:focus-visible { opacity: 1; }
@@ -482,3 +484,82 @@ html.modal-open { overflow: hidden; }
   .cover-tab { grid-template-columns: 1fr; }
   .cover-now { width: 120px; }
 }
+
+/* ---- issue tiles: number badge, hover controls, selection ----------------------
+   Top left: select circle. Top right: number (#12 / May 12), swapped for the
+   edit pencil on hover. Middle: read. Bottom: file type and the ⋮ menu.
+   The bottom edge is kept free for a reading-progress bar (with logins). */
+.tile .cover-link { position: absolute; inset: 0; display: block; color: inherit; }
+.tile .cover-link:hover { text-decoration: none; }
+.tile .cover::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, .45);
+  opacity: 0; transition: opacity .15s; pointer-events: none; }
+.tile:hover .cover::after, .tile:focus-within .cover::after { opacity: 1; }
+.tile .t-num { position: absolute; top: .4rem; right: .4rem; z-index: 2; padding: .12rem .45rem;
+  border-radius: 999px; background: rgba(0, 0, 0, .72); color: #fff; font-size: .74rem; font-weight: 650;
+  letter-spacing: .01em; pointer-events: none; transition: opacity .15s; }
+.tile .state { position: absolute; bottom: .4rem; left: .4rem; z-index: 2; }
+.tile .t-sel, .tile .t-edit, .tile .t-read, .tile .t-fmt, .tile .t-more {
+  position: absolute; z-index: 3; opacity: 0; transition: opacity .15s; }
+.tile:hover :is(.t-sel, .t-edit, .t-read, .t-fmt, .t-more),
+.tile:focus-within :is(.t-sel, .t-edit, .t-read, .t-fmt, .t-more) { opacity: 1; }
+.tile:hover .t-num, .tile:focus-within .t-num { opacity: 0; }
+.tile:hover .state, .tile:focus-within .state { opacity: 0; }
+.t-sel { top: .45rem; left: .45rem; width: 1.45rem; height: 1.45rem; border-radius: 50%; padding: 0;
+  border: 2px solid #fff; background: rgba(0, 0, 0, .25); cursor: pointer; }
+.t-sel:hover { border-color: var(--primary); }
+.t-edit { top: .35rem; right: .35rem; width: 2rem; height: 2rem; border-radius: 50%; border: 0;
+  display: grid; place-items: center; background: transparent; color: #fff; cursor: pointer; }
+.t-edit:hover { color: var(--primary); }
+.t-read { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3.6rem; height: 3.6rem;
+  display: grid; place-items: center; color: #fff; border-radius: 50%; }
+.t-read:hover { color: var(--primary); }
+.t-fmt { bottom: .45rem; left: .5rem; color: #fff; font-size: .74rem; font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .8); pointer-events: none; }
+.t-more { bottom: .3rem; right: .3rem; width: 2rem; height: 2rem; border-radius: 50%; border: 0;
+  background: transparent; color: #fff; font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.t-more:hover { color: var(--primary); }
+@media (hover: none) {
+  .tile .t-sel, .tile .t-more { opacity: .9; }
+}
+/* While selecting: circles on every tile; the chosen ones ticked and outlined. */
+body.selecting .tile .t-sel { opacity: 1; }
+body.selecting .tile :is(.t-edit, .t-read, .t-more) { display: none; }
+body.selecting .tile .t-num { opacity: 1; }
+.tile.selected .cover { outline: 3px solid var(--primary); outline-offset: 2px; }
+.tile.selected .t-sel { background: var(--primary-bg); border-color: #fff; }
+.tile.selected .t-sel::after { content: ""; position: absolute; left: .38rem; top: .14rem; width: .32rem;
+  height: .62rem; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.tile .name { display: block; color: var(--text); }
+.tile a.name:hover { text-decoration: none; color: var(--primary); }
+
+.tile-pop { position: absolute; z-index: 60; min-width: 9rem; padding: .3rem; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  display: grid; }
+.tile-pop button { background: none; border: 0; color: var(--text); font: inherit; text-align: left;
+  padding: .45rem .7rem; border-radius: 6px; cursor: pointer; }
+.tile-pop button:hover, .tile-pop button:focus-visible { background: var(--surface-2); outline: none; }
+
+.select-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: flex; gap: .5rem;
+  align-items: center; flex-wrap: wrap; padding: .7rem 1.2rem; background: var(--surface);
+  border-bottom: 1px solid var(--border); box-shadow: 0 4px 16px rgba(0, 0, 0, .4); }
+.select-bar[hidden] { display: none; }
+.select-count { font-size: 1.15rem; font-weight: 600; }
+
+/* Chips (names and tags on the Edit tab) */
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; min-height: 2.5rem;
+  padding: .3rem .4rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
+  cursor: text; }
+.chips:focus-within { border-color: var(--primary); }
+.chip { display: inline-flex; align-items: center; gap: .2rem; padding: .18rem .3rem .18rem .6rem;
+  border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: .82rem; }
+.chip-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1;
+  padding: 0 .2rem; border-radius: 50%; }
+.chip-x:hover { color: var(--danger); }
+.edit-form .chips .chip-input { flex: 1 1 8rem; border: 0; background: transparent; padding: .25rem;
+  min-width: 6rem; }
+.edit-form .chips .chip-input:focus { outline: none; }
+.edit-actions { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+.lists-mode { border: 0; padding: 0; margin: .8rem 0 0; display: flex; gap: 1.2rem; flex-wrap: wrap; }
+.lists-mode legend { font-weight: 600; margin-bottom: .3rem; }
+label.inline { display: inline-flex; gap: .4rem; align-items: center; font-weight: 400; }
+.edit-form input[type=radio] { width: auto; padding: 0; }

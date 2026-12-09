@@ -12,9 +12,17 @@ from glossbox.timefmt import local
 
 
 def _post_button(
-    url: str, body: dict, label: str, *, cls: str = "btn", then: str = "reload", confirm: str = ""
+    url: str,
+    body: dict,
+    label: str,
+    *,
+    cls: str = "btn",
+    then: str = "reload",
+    confirm: str = "",
+    title: str = "",
 ) -> str:
     attrs = f" data-confirm='{e(confirm)}'" if confirm else ""
+    attrs += f" title='{e(title)}'" if title else ""
     return (
         f"<button class='{cls}' type=button data-post='{e(url)}' "
         f"data-body='{e(json.dumps(body))}' data-then='{e(then)}'{attrs}>{e(label)}</button>"

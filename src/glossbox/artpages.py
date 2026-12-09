@@ -85,7 +85,7 @@ def edit_tab(item: dict, meta: dict[str, list[str]], edited: set[str]) -> str:
     )
     lists = "".join(
         f"<label>{label}{mark(name)}<input name='list:{name}' value='{e(', '.join(meta.get(name, [])))}'"
-        f" placeholder='Separate names with commas'></label>"
+        f" data-chips placeholder='Type a name and press Enter'></label>"
         for name, label in EDIT_LISTS
     )
     summary = item.get("summary") or ""
@@ -96,10 +96,14 @@ def edit_tab(item: dict, meta: dict[str, list[str]], edited: set[str]) -> str:
   <div class=edit-grid>{fields}</div>
   <label class=wide>Summary{mark("summary")}<textarea name=summary rows=5>{e(summary)}</textarea></label>
   <div class=edit-grid>{lists}</div>
-  <div class=actions>
-    <button class='btn primary' type=submit>Save</button>
+  <div class='actions edit-actions'>
+    {_post_button(f"/api/v1/items/{item_id}/quick-match", {}, "Quick Match", then="panel:match", title="Put this issue at the front of the matcher queue; the result shows on the Match tab")}
+    {_post_button(f"/api/v1/items/{item_id}/rescan", {}, "Re-scan", then="panel:edit", title="Read the file again now")}
     {_post_button(f"/api/v1/items/{item_id}/metadata/remove", {"source": "manual"}, "Undo all my edits", then="panel:edit", confirm="Remove everything you typed in for this issue?") if edited else ""}
+    <span class=grow></span>
     <span class='muted edit-status'></span>
+    <button class='btn' type=submit>Save</button>
+    <button class='btn primary' type=submit name=close value=1>Save &amp; Close</button>
   </div>
 </form>"""
 

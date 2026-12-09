@@ -26,6 +26,7 @@
 | `src/glossbox/db.py` | Database schema, migrations, library sync |
 | `src/glossbox/scanner.py` | Walks libraries, decides what changed, updates the index |
 | `src/glossbox/pathhints.py` | Works out title, year and issue from the folder layout |
+| `src/glossbox/selection.py` | Actions on several issues: the Edit together form and merge rules, the streamed zip download |
 | `src/glossbox/formats/` | One reader per file type (pdf, archive, epub) |
 | `src/glossbox/covers.py` | Saves and deletes cover thumbnails |
 | `src/glossbox/app.py` | Web app and the scan scheduler |
@@ -345,3 +346,28 @@ Servers only ever pull a pinned tag.
 - A restore holds the scanner lock (no scan can start), makes a safety
   backup, swaps the database file, then runs migrations so an older backup
   works with the current code.
+
+## Issue tiles and selection
+
+`browse._item_tile()` draws an issue as a `div.tile[data-id]`: the cover is an
+`a.cover-link[data-item]` (opens the pop-up; `data-item` appears once per
+issue so ← and → in the pop-up can step through the page), and the hover
+controls are siblings of it (buttons can't sit inside a link): `.t-sel`
+(select), `.t-edit` (pop-up on the Edit tab), `.t-read`, `.t-fmt`, `.t-more`
+(⋮ menu, drawn by `app.js`). `tile_number()` gives the corner badge. The
+bottom edge is left free for a reading-progress bar once there are logins.
+
+Selection lives in the page (`app.js`): a capture-phase click handler turns
+cover clicks into select toggles while anything is selected, and the bar
+calls `/items/bulk-edit` (form) and `/api/v1/items/bulk-edit`,
+`/api/v1/items/match`, `/items/download`. Edit together saves each issue
+through `Metadata.save_edit`, so it becomes the same "manual" record a
+single-issue edit makes; names are merged with what each issue has unless
+"replace" is chosen. Match selected and Quick Match call `Metadata.enqueue(...,
+first=True)`, which stamps `updated_at` with 1970 so the queue (ordered by
+`updated_at`) takes them next. The zip is written by `zipfile` into a small
+sink and streamed as it is made (`ZIP_STORED`, zip64, data descriptors), so
+neither the disk nor memory holds the whole zip.
+
+The Edit tab's list inputs carry `data-chips`; `app.js` hides the real input
+and draws chips that keep it filled as "a, b, c", so saving is unchanged.

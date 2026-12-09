@@ -22,7 +22,13 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -39,6 +45,7 @@ from glossbox import (
     logpages,
     metadatapages,
     reader,
+    selection,
     statuspage,
     ui,
 )
@@ -113,6 +120,17 @@ EDITABLE_LISTS = {
 class EditBody(BaseModel):
     fields: dict[str, str] = {}
     lists: dict[str, list[str]] = {}
+
+
+class BulkEditBody(BaseModel):
+    ids: list[int]
+    fields: dict[str, str] = {}
+    lists: dict[str, list[str]] = {}
+    lists_mode: str = "add"
+
+
+class SelectionBody(BaseModel):
+    ids: list[int]
 
 
 class PictureLink(BaseModel):
@@ -653,6 +671,99 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             return metadata.save_edit(item_id, fields, lists)
         except SourceError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None
+
+    @app.post("/api/v1/items/{item_id}/quick-match")
+    def quick_match(item_id: int) -> dict:
+        """Put this issue at the front of the matcher queue."""
+        get_item(item_id)
+        metadata.enqueue([item_id], first=True)
+        return {"queued": 1}
+
+    @app.post("/api/v1/items/{item_id}/rescan")
+    def rescan_item(item_id: int) -> dict:
+        """Read this one file again now."""
+        get_item(item_id)
+        if not scanner.reindex_item(item_id):
+            raise HTTPException(status_code=404, detail="the file is no longer on disk")
+        return {"rescanned": 1}
+
+    # -- several issues at once (the selection bar) -----------------------------------
+
+    def selected(ids: list[int] | str) -> list[int]:
+        try:
+            wanted = selection.parse_ids(ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        c = db.connect(settings.db_path)
+        try:
+            marks = ",".join("?" * len(wanted))
+            found = {
+                r["id"]
+                for r in c.execute(
+                    f"SELECT id FROM items WHERE id IN ({marks})",  # noqa: S608 - placeholders only
+                    wanted,
+                )
+            }
+        finally:
+            c.close()
+        return [i for i in wanted if i in found]
+
+    @app.get("/items/bulk-edit", response_class=HTMLResponse, include_in_schema=False)
+    def bulk_edit_form(ids: str = "") -> HTMLResponse:
+        chosen = selected(ids)
+        lists = tuple((k, v) for k, v in artpages.EDIT_LISTS)
+        return HTMLResponse(selection.bulk_edit_form(chosen, lists))
+
+    @app.post("/api/v1/items/bulk-edit")
+    def bulk_edit(body: BulkEditBody) -> dict:
+        chosen = selected(body.ids)
+        allowed = {name for name, _label, _cls in selection.BULK_FIELDS}
+        fields = {
+            k: v.strip() for k, v in body.fields.items() if k in allowed and (v or "").strip()
+        }
+        if fields.get("year") and not fields["year"].isdigit():
+            raise HTTPException(status_code=400, detail="year must be a number")
+        lists = {k: v for k, v in body.lists.items() if k in EDITABLE_LISTS}
+        replace = body.lists_mode == "replace"
+        if not fields and not any(v for v in lists.values()):
+            raise HTTPException(status_code=400, detail="fill in at least one field")
+        for item_id in chosen:
+            merged = selection.merged_lists(item_meta(item_id), lists, replace)
+            try:
+                metadata.save_edit(item_id, fields, merged)
+            except SourceError:
+                continue  # removed meanwhile
+        log.info(
+            "Edited %d issue(s) together: %s",
+            len(chosen),
+            ", ".join(sorted(fields) + sorted(k for k, v in lists.items() if v)),
+        )
+        return {"edited": len(chosen)}
+
+    @app.post("/api/v1/items/match")
+    def match_selected(body: SelectionBody) -> dict:
+        chosen = selected(body.ids)
+        return {"queued": metadata.enqueue(chosen, first=True)}
+
+    @app.get("/items/download", include_in_schema=False)
+    def download_selected(ids: str = "") -> StreamingResponse:
+        chosen = selected(ids)
+        files = []
+        for item_id in chosen:
+            item = get_item(item_id)
+            try:
+                files.append((item_path(item), item["rel_path"]))
+            except HTTPException:
+                continue
+        if not files:
+            raise HTTPException(status_code=404, detail="none of those files are on disk")
+        name = f"glossbox-{len(files)}-files.zip"
+        log.info("Download of %d selected file(s) as %s", len(files), name)
+        return StreamingResponse(
+            selection.zip_stream(files),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     def set_item_cover(item_id: int, data: bytes) -> dict:
         get_item(item_id)

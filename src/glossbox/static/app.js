@@ -85,15 +85,18 @@
     document.documentElement.classList.remove("modal-open");
   }
 
-  function open(id) {
+  function open(id, tab) {
     if (!pushed && current === null) {
       history.pushState({ item: String(id) }, "", urlWith(id));
       pushed = true;
     } else {
       history.replaceState({ item: String(id) }, "", urlWith(id));
     }
-    show(id);
+    show(id, tab);
   }
+  window.glossboxOpen = open;
+  window.glossboxClose = close;
+  window.glossboxBackUrl = function (id) { return urlWith(id); };
 
   function close() {
     if (current === null) return;
@@ -117,10 +120,10 @@
   }
 
   document.addEventListener("click", function (ev) {
-    const a = ev.target.closest("a[data-item]");
+    const a = ev.target.closest("a[data-item], a[data-open]");
     if (!a || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
     ev.preventDefault();
-    open(a.dataset.item);
+    open(a.dataset.item || a.dataset.open);
   });
 
   // Reload the open issue on a given tab (after saving, matching, a new cover).
@@ -293,19 +296,39 @@ document.addEventListener("submit", async function (ev) {
     btn.textContent = "Use link";
   } else if (form.matches(".edit-form")) {
     ev.preventDefault();
+    const closing = ev.submitter && ev.submitter.name === "close";
     const fields = {}, lists = {};
     form.querySelectorAll("input[name], textarea[name]").forEach(function (el) {
+      if (el.type === "radio") return;
       if (el.name.indexOf("list:") === 0) {
         lists[el.name.slice(5)] = el.value.split(",").map(function (v) { return v.trim(); }).filter(Boolean);
       } else {
         fields[el.name] = el.value;
       }
     });
-    form.querySelector(".edit-status").textContent = "Saving…";
-    await send("/api/v1/items/" + form.dataset.item + "/edit", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fields: fields, lists: lists }),
-    }, "panel:details", form.querySelector(".actions"));
+    const status = form.querySelector(".edit-status");
+    status.textContent = "Saving…";
+    const bulk = form.matches(".bulk-edit");
+    const url = bulk ? "/api/v1/items/bulk-edit" : "/api/v1/items/" + form.dataset.item + "/edit";
+    const body = bulk
+      ? { ids: form.dataset.ids.split(",").map(Number), fields: fields, lists: lists,
+          lists_mode: (form.querySelector("[name=lists_mode]:checked") || {}).value || "add" }
+      : { fields: fields, lists: lists };
+    try {
+      const r = await fetch(url, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error(await readError(r));
+    } catch (err) {
+      status.textContent = "";
+      showError(form.querySelector(".actions"), err.message);
+      return;
+    }
+    if (bulk || closing) {
+      location.reload();           // closes the pop-up and redraws the tiles
+    } else {
+      afterChange("panel:edit");
+    }
   }
 });
 
@@ -360,3 +383,279 @@ document.addEventListener("change", async function (ev) {
     body.innerHTML = r.ok ? await r.text() : '<div class="alert bad">' + (await readError(r)) + "</div>";
   }, true);
 })();
+
+
+// ---- tiles: edit pencil, read button, ⋮ menu -----------------------------------------
+(function () {
+  let menu = null;
+  function closeMenu() { if (menu) { menu.remove(); menu = null; } }
+
+  function readHref(id) {
+    const back = window.glossboxBackUrl ? window.glossboxBackUrl(null) : location.pathname + location.search;
+    return "/read/" + id + "?back=" + encodeURIComponent(back);
+  }
+
+  document.addEventListener("click", function (ev) {
+    const edit = ev.target.closest(".t-edit");
+    if (edit) {
+      ev.preventDefault();
+      if (window.glossboxOpen) window.glossboxOpen(edit.dataset.id, "edit");
+      return;
+    }
+    const read = ev.target.closest(".t-read");
+    if (read && !document.body.classList.contains("selecting")) {
+      read.href = readHref(read.closest(".tile").dataset.id);
+      return; // the browser follows the link
+    }
+    const more = ev.target.closest(".t-more");
+    if (!more) {
+      if (menu && !ev.target.closest(".tile-pop")) closeMenu();
+      return;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+    const id = more.dataset.more;
+    const wasOpen = menu && menu.dataset.id === id;
+    closeMenu();
+    if (wasOpen) return;
+    menu = document.createElement("div");
+    menu.className = "tile-pop";
+    menu.dataset.id = id;
+    menu.setAttribute("role", "menu");
+    const items = [
+      ["details", "Details"],
+      ["edit", "Edit"],
+      ["match", "Match"],
+      more.dataset.canRead === "1" ? ["read", "Read"] : null,
+      ["download", "Download"],
+      ["select", "Select"],
+    ].filter(Boolean);
+    menu.innerHTML = items.map(function (x) {
+      return '<button type="button" role="menuitem" data-do="' + x[0] + '">' + x[1] + "</button>";
+    }).join("");
+    document.body.appendChild(menu);
+    const r = more.getBoundingClientRect();
+    const left = Math.min(r.right + window.scrollX - menu.offsetWidth, window.scrollX + document.documentElement.clientWidth - menu.offsetWidth - 8);
+    menu.style.left = Math.max(8, left) + "px";
+    menu.style.top = (r.bottom + window.scrollY + 4) + "px";
+    menu.addEventListener("click", function (m) {
+      const b = m.target.closest("[data-do]");
+      if (!b) return;
+      const act = b.dataset.do;
+      closeMenu();
+      if (act === "details" || act === "edit" || act === "match") {
+        window.glossboxOpen(id, act === "details" ? null : act);
+      } else if (act === "read") {
+        location.href = readHref(id);
+      } else if (act === "download") {
+        location.href = "/item/" + id + "/download";
+      } else if (act === "select") {
+        window.glossboxSelect(id, true);
+      }
+    });
+    menu.querySelector("button").focus();
+  });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeMenu(); });
+  window.addEventListener("resize", closeMenu);
+})();
+
+// ---- selecting several issues (circle in a tile's top-left corner) -------------------
+(function () {
+  const chosen = new Set();
+  let last = null;    // last circle clicked, for shift-click ranges
+  let bar = null;
+  let dialog = null;
+
+  function tiles() { return Array.prototype.slice.call(document.querySelectorAll(".tile[data-id]")); }
+
+  function draw() {
+    tiles().forEach(function (t) {
+      const on = chosen.has(t.dataset.id);
+      t.classList.toggle("selected", on);
+      const c = t.querySelector(".t-sel");
+      if (c) c.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    document.body.classList.toggle("selecting", chosen.size > 0);
+    if (!chosen.size) { if (bar) bar.hidden = true; return; }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "select-bar";
+      bar.setAttribute("role", "toolbar");
+      bar.setAttribute("aria-label", "Selected issues");
+      bar.innerHTML =
+        '<span class="select-count"></span><span class="grow"></span>' +
+        '<button type="button" class="btn" data-sel="all">Select all on this page</button>' +
+        '<button type="button" class="btn" data-sel="edit">Edit together</button>' +
+        '<button type="button" class="btn" data-sel="match">Match</button>' +
+        '<button type="button" class="btn" data-sel="download">Download</button>' +
+        '<button type="button" class="icon-btn" data-sel="clear" title="Clear the selection (Esc)" aria-label="Clear the selection">&#10005;</button>';
+      document.body.appendChild(bar);
+      bar.addEventListener("click", action);
+    }
+    bar.hidden = false;
+    bar.querySelector(".select-count").textContent =
+      chosen.size + (chosen.size === 1 ? " issue selected" : " issues selected");
+  }
+
+  function toggle(id, on, range) {
+    if (range && last !== null) {
+      const ids = tiles().map(function (t) { return t.dataset.id; });
+      const a = ids.indexOf(last), b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(function (x) { chosen.add(x); });
+        last = id;
+        draw();
+        return;
+      }
+    }
+    if (on === undefined) on = !chosen.has(id);
+    if (on) chosen.add(id); else chosen.delete(id);
+    last = id;
+    draw();
+  }
+  window.glossboxSelect = function (id, on) { toggle(String(id), on, false); };
+
+  // Capture phase, so while selecting a click on a cover selects it instead
+  // of opening the pop-up.
+  document.addEventListener("click", function (ev) {
+    const circle = ev.target.closest(".t-sel");
+    const tile = ev.target.closest(".tile[data-id]");
+    if (circle) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggle(circle.dataset.select, undefined, ev.shiftKey);
+      return;
+    }
+    if (tile && chosen.size && !ev.target.closest(".t-more")) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggle(tile.dataset.id, undefined, ev.shiftKey);
+    }
+  }, true);
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape" || !chosen.size) return;
+    if (document.querySelector(".modal:not([hidden])")) return;
+    chosen.clear();
+    draw();
+  });
+
+  function ids() { return Array.from(chosen).join(","); }
+
+  async function action(ev) {
+    const b = ev.target.closest("[data-sel]");
+    if (!b) return;
+    const what = b.dataset.sel;
+    if (what === "clear") { chosen.clear(); draw(); }
+    else if (what === "all") { tiles().forEach(function (t) { chosen.add(t.dataset.id); }); draw(); }
+    else if (what === "download") { location.href = "/items/download?ids=" + ids(); }
+    else if (what === "match") {
+      b.disabled = true;
+      try {
+        const r = await fetch("/api/v1/items/match", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: Array.from(chosen).map(Number) }),
+        });
+        if (!r.ok) throw new Error(await readError(r));
+        const n = (await r.json()).queued;
+        b.textContent = "Queued " + n;
+        setTimeout(function () { b.textContent = "Match"; b.disabled = false; }, 4000);
+      } catch (err) {
+        b.disabled = false;
+        showError(bar, err.message);
+      }
+    } else if (what === "edit") {
+      openDialog("/items/bulk-edit?ids=" + ids());
+    }
+  }
+
+  async function openDialog(url) {
+    if (!dialog) {
+      dialog = document.createElement("div");
+      dialog.className = "modal";
+      dialog.innerHTML = '<div class="modal-box" role="dialog" aria-modal="true" aria-label="Edit together">' +
+        '<div class="modal-bar"><span class="grow"></span>' +
+        '<button class="icon-btn" data-dialog-close title="Close (Esc)" aria-label="Close">&#10005;</button></div>' +
+        '<div class="modal-body"></div></div>';
+      document.body.appendChild(dialog);
+      dialog.addEventListener("click", function (ev) {
+        if (ev.target === dialog || ev.target.closest("[data-dialog-close]")) hideDialog();
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && dialog && !dialog.hidden) hideDialog();
+      });
+    }
+    const body = dialog.querySelector(".modal-body");
+    body.innerHTML = '<div class="muted modal-loading">Loading…</div>';
+    dialog.hidden = false;
+    document.documentElement.classList.add("modal-open");
+    const r = await fetch(url);
+    body.innerHTML = r.ok ? await r.text() : '<div class="alert bad">' + (await readError(r)) + "</div>";
+    upgradeChips(body);
+  }
+  function hideDialog() {
+    dialog.hidden = true;
+    document.documentElement.classList.remove("modal-open");
+  }
+})();
+
+// ---- chips: names and tags as removable chips (Edit tab) -----------------------------
+// The real input stays (hidden) and holds "a, b, c", so saving works as before.
+function upgradeChips(scope) {
+  (scope || document).querySelectorAll("input[data-chips]:not([data-chipped])").forEach(function (input) {
+    input.dataset.chipped = "1";
+    const box = document.createElement("div");
+    box.className = "chips";
+    const typer = document.createElement("input");
+    typer.className = "chip-input";
+    typer.placeholder = input.placeholder;
+    typer.setAttribute("aria-label", input.closest("label") ? input.closest("label").firstChild.textContent.trim() : "Add");
+    input.type = "hidden";
+    input.after(box);
+    box.appendChild(typer);
+    let values = input.value.split(",").map(function (v) { return v.trim(); }).filter(Boolean);
+
+    function sync() {
+      input.value = values.join(", ");
+      box.querySelectorAll(".chip").forEach(function (c) { c.remove(); });
+      values.forEach(function (v, i) {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = v;
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "chip-x";
+        x.setAttribute("aria-label", "Remove " + v);
+        x.textContent = "×";
+        x.addEventListener("click", function () { values.splice(i, 1); sync(); typer.focus(); });
+        chip.appendChild(x);
+        box.insertBefore(chip, typer);
+      });
+    }
+    function add() {
+      typer.value.split(",").map(function (v) { return v.trim(); }).filter(Boolean).forEach(function (v) {
+        if (values.map(function (x) { return x.toLowerCase(); }).indexOf(v.toLowerCase()) < 0) values.push(v);
+      });
+      typer.value = "";
+      sync();
+    }
+    typer.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === ",") {
+        if (typer.value.trim()) { ev.preventDefault(); add(); }
+        else if (ev.key === ",") ev.preventDefault();
+      } else if (ev.key === "Backspace" && !typer.value && values.length) {
+        values.pop();
+        sync();
+      }
+    });
+    typer.addEventListener("blur", function () { if (typer.value.trim()) add(); });
+    box.addEventListener("click", function (ev) { if (ev.target === box) typer.focus(); });
+    // A name still being typed is kept when the form is saved.
+    const form = input.closest("form");
+    if (form) form.addEventListener("submit", function () { if (typer.value.trim()) add(); }, true);
+    sync();
+  });
+}
+new MutationObserver(function () { upgradeChips(document); })
+  .observe(document.documentElement, { childList: true, subtree: true });
+upgradeChips(document);

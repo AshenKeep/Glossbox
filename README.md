@@ -44,7 +44,9 @@ will also handle downloads, to replace Pressarr.
   when the file name has none (`Lucifer (2000)` → Lucifer, 2000;
   `(2023-2024) Captain Marvel Vol 11` → Captain Marvel, volume 11, 2023;
   `Deadpool v1 01-69 (1997-2002)` → Deadpool, volume 1, 1997). These clean
-  names are also what the Match tab and automatic matching search for. An
+  names are also what the Match tab and automatic matching search for.
+  `<series> - Trades` (or `- TPB`, `- One-Shots`, `- Specials`) and
+  `(Collection)` are dropped too (`The Boys - Trades` → The Boys). An
   `Annual` (or `Annuals`) subfolder becomes "<series> Annual", and files in
   `Specials`, `One-Shots`, `TPB`, `Trades` and similar subfolders are named by
   their file name or the series folder above. Folders keep showing their
@@ -154,6 +156,30 @@ will also handle downloads, to replace Pressarr.
     to) and are included in backups. Pictures are checked and stored as JPEG
     (up to 20 MB in). Links to this server or your local network are refused,
     so a pasted link can't reach the NAS or router.
+  - **Issue covers** show their number in the top corner (`#12`; magazines
+    show the month, `May 12`). Hovering over a cover shows:
+    - a circle (top left) to **select** it,
+    - a pencil (top right) that opens the **Edit** tab,
+    - a **Read** button in the middle (files that can be read),
+    - the file type (bottom left) and a **⋮ menu** (bottom right) with
+      Details, Edit, Match, Read, Download and Select.
+
+    Folder tiles keep their count in the top corner, and their ⋮ (change the
+    preview) is bottom right. On a phone or tablet the circle and ⋮ are
+    always shown.
+  - **Selecting several issues:** click the circles (Shift-click selects a
+    range). While anything is selected, clicking a cover selects it instead of
+    opening it, and a bar across the top offers:
+    - **Select all on this page**,
+    - **Edit together:** set the series, volume, year, publisher, imprint,
+      format, age rating or language on all of them, and add names and tags
+      (or replace them). Only what you fill in changes,
+    - **Match:** put them at the front of the matcher queue,
+    - **Download:** one zip of the original files, made while it downloads.
+
+    Up to 500 issues at a time, on the page you're on. Esc or ✕ clears the
+    selection. Mark as read, reading progress on the covers and deleting
+    files come later, with logins and file management (see the Roadmap).
   - **Clicking an issue opens its details in a pop-up** over the grid. Close
     it with the X, Esc, a click outside or the browser's Back button; you stay
     where you were. ‹ › (or the arrow keys) step through the issues on the
@@ -161,10 +187,15 @@ will also handle downloads, to replace Pressarr.
     The pop-up (and an issue's own page) has tabs:
     - **Details:** cover, details, any warning or error, **Read**, **Download**.
     - **Edit:** change the title, series, issue, dates, publisher, summary,
-      creators, characters and more. What you type wins over the file and
-      online matches and stays after rescans; fields you didn't change keep
-      following the file and matches. Empty a field to drop your edit, or
-      **Undo all my edits**.
+      creators, characters and more. Names and tags are chips: type one and
+      press Enter (or a comma), × removes it, Backspace in an empty box removes
+      the last. What you type wins over the file and online matches and stays
+      after rescans; fields you didn't change keep following the file and
+      matches. Empty a field to drop your edit, or **Undo all my edits**.
+      **Save** keeps the pop-up open; **Save & Close** closes it.
+      **Quick Match** puts the issue at the front of the matcher queue (the
+      result shows on the Match tab, or in the review list); **Re-scan**
+      reads the file again now.
     - **Cover:** use a different cover: upload one, paste a link, or search the
       metadata sites (or Google Images). **Use the file's own cover** goes
       back. The file itself is never changed.
@@ -600,6 +631,12 @@ user that can write to that share only.
 | GET | `/api/v1/metadata` | Sources (ready or what is missing, never the values), queue counts, matcher state |
 | GET | `/item/{id}/panel` | The issue pop-up (Details, Edit, Cover, Match tabs) as an HTML fragment |
 | POST | `/api/v1/items/{id}/edit` | Hand edits: JSON `{"fields": {"publisher": "DC"}, "lists": {"writer": ["Tom King"]}}` |
+| POST | `/api/v1/items/{id}/quick-match` | Put one issue at the front of the matcher queue |
+| POST | `/api/v1/items/{id}/rescan` | Read one file again now |
+| GET | `/items/bulk-edit?ids=` | The Edit together form for the selected issues (HTML fragment) |
+| POST | `/api/v1/items/bulk-edit` | Edit several issues: JSON `{"ids": [1, 2], "fields": {"publisher": "DC"}, "lists": {"tag": ["Event"]}, "lists_mode": "add"}` (`add` or `replace`); empty fields are left alone |
+| POST | `/api/v1/items/match` | Queue several issues for matching, at the front: JSON `{"ids": [1, 2]}` |
+| GET | `/items/download?ids=1,2,3` | The selected files as one zip (stored, not compressed; up to 500) |
 | POST | `/api/v1/items/{id}/cover` | Use a picture from a link: JSON `{"url": "https://…"}` |
 | POST | `/api/v1/items/{id}/cover/upload` | Use an uploaded picture (the request body is the image) |
 | POST | `/api/v1/items/{id}/cover/reset` | Back to the file's own cover |
@@ -637,12 +674,15 @@ Inside the container (`docker compose exec glossbox glossbox <command>`):
 
 1. Repo skeleton and read-only scanner (done)
 2. **Web UI and reader** ← *this release*; next: login (admin and user roles),
-   per-user library access, saved reading position
+   per-user library access, saved reading position, then with it: mark as
+   read / unread (also for a selection) and a progress bar along the bottom
+   of each cover (green = finished, yellow = how far you are, none = unread)
 3. OPDS catalogue for Panels: browse by library, title and year, covers, downloads
 4. Metadata: online lookup into the database and optional `.xml` files (done);
    next: editing by hand, and writing into the files themselves
    (ComicInfo.xml inside archives, PDF XMP, EPUB OPF)
-5. Configurable naming and an organiser (rename and move files to the layout)
+5. Configurable naming and an organiser (rename and move files to the layout);
+   with it, deleting files (also for a selection)
 6. Downloads (Pressarr replacement)
 7. Finer access control (by tag or title)
 

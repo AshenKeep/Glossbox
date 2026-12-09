@@ -103,7 +103,9 @@ class ScanResult:
 #     numbers ("01 Smallville - Season 11 01-69 (2012-2013)" -> "Smallville -
 #     Season 11", year 2012); "Name #1 - Subtitle" is a comic issue, not issue
 #     "Name #1". Also from the name alone.
-META_VERSION = 6
+# v7: "<series> - Trades" / "(Collection)" folders name the series without
+#     that suffix ("The Boys - Trades" -> "The Boys"). Also from the name alone.
+META_VERSION = 7
 
 # Move detection: fingerprints of files indexed before 0.2.4 are filled in a
 # few at a time on normal scans (each needs a small read of the file).

@@ -163,7 +163,7 @@ MONTHS = (
 
 TITLE_KEY = "COALESCE(NULLIF(series, ''), NULLIF(title, ''), rel_path)"
 ITEM_COLS = (
-    "id, rel_path, title, series, issue, volume, year, month, release_date, publisher, "
+    "id, rel_path, format, title, series, issue, volume, year, month, release_date, publisher, "
     "page_count, error, warning, added_at, cover_file IS NOT NULL AS has_cover"
 )
 _NUMBER = re.compile(r"^\s*#?\s*(\d+(?:\.\d+)?)")
@@ -413,18 +413,78 @@ def _cover(item_id: int | None, has_cover: bool, label: str, art: str | None = N
 
 def _badge(row: dict) -> str:
     if row.get("error"):
-        return "<span class='badge bad corner'>Unreadable</span>"
+        return "<span class='badge bad state'>Unreadable</span>"
     if row.get("warning"):
-        return "<span class='badge warn corner'>Check</span>"
+        return "<span class='badge warn state'>Check</span>"
     return ""
 
 
-def _item_tile(row: dict, label: str, sub: str = "") -> str:
+def tile_number(row: dict, kind: str) -> str:
+    """The number in a tile's top corner: "#12" for a comic, the month for a
+    magazine ("May 12"), or its issue when there's no month. Empty if none."""
+    issue = str(row.get("issue") or "").strip()
+    if kind == "magazine":
+        month, year = row.get("month"), row.get("year")
+        if month and 1 <= int(month) <= 12:
+            return (
+                f"{MONTHS[int(month) - 1][:3]} {str(year)[-2:]}"
+                if year
+                else MONTHS[int(month) - 1][:3]
+            )
+    if not issue:
+        return ""
+    if issue.isdigit():
+        return f"#{int(issue)}"
+    if _NUMBER.fullmatch(issue.lstrip("#")):
+        return f"#{issue.lstrip('#')}"
+    return issue if len(issue) <= 12 else ""
+
+
+# Small icons on a tile (drawn on hover).
+_TILE_ICONS = {
+    "read": '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z"/>'
+    '<path d="M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/></svg>',
+    "edit": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
+}
+
+
+def _item_tile(row: dict, label: str, sub: str = "", kind: str = "comic") -> str:
+    """One issue. The cover opens the details pop-up; on hover it shows a
+    select circle (top left), edit (top right), read (middle), the file type
+    (bottom left) and a ⋮ menu (bottom right). A reading-progress bar along
+    the bottom will come with logins."""
     item_id = int(row["id"])
+    number = tile_number(row, kind)
+    can_read = not row.get("error") and (row.get("page_count") or 0) > 0
+    fmt = str(row.get("format") or "").lower()
+    read = (
+        f"<a class=t-read href='/read/{item_id}' title='Read' aria-label='Read {e(label)}'>"
+        f"{_TILE_ICONS['read']}</a>"
+        if can_read
+        else ""
+    )
     return (
-        f"<a class=tile href='/item/{item_id}' data-item='{item_id}' title='{e(row['rel_path'])}'>"
-        f"<div class=cover>{_cover(item_id, row['has_cover'], label)}{_badge(row)}</div>"
-        f"<div class=name>{e(label)}</div><div class=sub>{e(sub)}</div></a>"
+        f"<div class=tile data-id='{item_id}' data-format='{e(fmt)}'>"
+        f"<div class=cover>"
+        f"<a class=cover-link href='/item/{item_id}' data-item='{item_id}' "
+        f"title='{e(row['rel_path'])}' aria-label='{e(label)}'>"
+        f"{_cover(item_id, row['has_cover'], label)}</a>"
+        f"{f'<span class=t-num>{e(number)}</span>' if number else ''}{_badge(row)}"
+        f"<button type=button class=t-sel data-select='{item_id}' title='Select' "
+        f"aria-label='Select {e(label)}' aria-pressed=false></button>"
+        f"<button type=button class=t-edit data-open-tab=edit data-id='{item_id}' title='Edit' "
+        f"aria-label='Edit {e(label)}'>{_TILE_ICONS['edit']}</button>"
+        f"{read}"
+        f"{f'<span class=t-fmt>{e(fmt)}</span>' if fmt else ''}"
+        f"<button type=button class=t-more data-more='{item_id}' data-can-read='{int(can_read)}' "
+        f"title='More' aria-label='More for {e(label)}'>⋮</button>"
+        f"</div>"
+        f"<a class=name href='/item/{item_id}' data-open='{item_id}'>{e(label)}</a>"
+        f"<div class=sub>{e(sub)}</div></div>"
     )
 
 
@@ -891,7 +951,9 @@ def _search(conn: sqlite3.Connection, pg: Page, prefix: str = "") -> str:
     ]
     sort = pg.pick_sort("issues", rows)
     rows = sort_issues(rows, sort, lambda r: r["rel_path"])
-    tiles = [_item_tile(r, _stem(r["rel_path"]), r["release_date"] or "") for r in rows]
+    tiles = [
+        _item_tile(r, _stem(r["rel_path"]), r["release_date"] or "", pg.lib["kind"]) for r in rows
+    ]
     where = f" in {prefix.rstrip('/')}" if prefix else ""
     return pg.render(
         tiles,
@@ -959,7 +1021,7 @@ def folders_page(
             )
         )
     for r in files:
-        tiles.append(_item_tile(r, _stem(r["rel_path"]), r["release_date"] or ""))
+        tiles.append(_item_tile(r, _stem(r["rel_path"]), r["release_date"] or "", pg.lib["kind"]))
 
     crumbs: list[tuple[str, str | None]] | None = None
     title = pg.lib["name"]
@@ -1005,7 +1067,10 @@ def series_folders_page(conn: sqlite3.Connection, pg: Page, path: str | None = N
         items = items or []
         sort = pg.pick_sort("issues", items)
         items = sort_issues(items, sort, lambda r: _stem(r["rel_path"]))
-        tiles = [_item_tile(r, _stem(r["rel_path"]), r["release_date"] or "") for r in items]
+        tiles = [
+            _item_tile(r, _stem(r["rel_path"]), r["release_date"] or "", pg.lib["kind"])
+            for r in items
+        ]
         name = path.rsplit("/", 1)[-1] if path else pg.lib["name"]
         return pg.render(
             tiles,
@@ -1060,7 +1125,7 @@ def _title_tiles(pg: Page, rows: list[dict]) -> tuple[list[str], int]:
         n = len(x["items"])
         sub = _plural(n, "issue") + (f" · {span}" if span else "")
         if n == 1:
-            tiles.append(_item_tile(x["items"][0], x["name"], sub))
+            tiles.append(_item_tile(x["items"][0], x["name"], sub, pg.lib["kind"]))
         else:
             href = title_url(pg.lib["id"], x["name"], filters=pg.filters)
             tiles.append(_group_tile(href, x["name"], sub, x["cover"], n))
@@ -1151,7 +1216,10 @@ def title_page(conn: sqlite3.Connection, pg: Page, name: str, year: int | None) 
         crumbs.append((name, title_url(lib_id, name, filters=keep_filters)))
     sort = pg.pick_sort("issues", items)
     items = sort_issues(items, sort, lambda r: issue_label(r, pg.lib["kind"]))
-    tiles = [_item_tile(r, issue_label(r, pg.lib["kind"]), r["release_date"] or "") for r in items]
+    tiles = [
+        _item_tile(r, issue_label(r, pg.lib["kind"]), r["release_date"] or "", pg.lib["kind"])
+        for r in items
+    ]
     heading = name if year is None else (str(year) if year else "Unknown year")
     return pg.render(
         tiles,
@@ -1233,7 +1301,7 @@ def years_page(conn: sqlite3.Connection, pg: Page) -> str:
             )
         else:
             rows = sort_issues(rows, sort, _title_of)
-        tiles = [_item_tile(r, _title_of(r), issue_label(r, kind)) for r in rows]
+        tiles = [_item_tile(r, _title_of(r), issue_label(r, kind), kind) for r in rows]
         year = int(pg.filters["year"])
         others = {f"f_{k}": v for k, v in pg.filters.items() if k != "year"}
         return pg.render(
@@ -1291,6 +1359,7 @@ def issues_page(conn: sqlite3.Connection, pg: Page) -> str:
             r,
             r["tkey"] if "/" not in r["tkey"] else _stem(r["tkey"]),
             issue_label(r, kind) if r["series"] or r["title"] else (r["release_date"] or ""),
+            kind,
         )
         for r in rows
     ]

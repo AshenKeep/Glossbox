@@ -422,16 +422,21 @@ class Metadata:
         pin_series: str | None = None,
         *,
         replace: bool = True,
+        first: bool = False,
     ) -> int:
+        """Queue files for matching. first=True puts them at the front of the
+        queue (Quick Match, Match selected)."""
         if not item_ids:
             return 0
         conn = self._conn()
         try:
             verb = "INSERT OR REPLACE" if replace else "INSERT OR IGNORE"
+            # The queue runs in updated_at order; an early time goes first.
+            stamp = "1970-01-01T00:00:00Z" if first else _iso()
             conn.executemany(
-                f"{verb} INTO match_queue (item_id, status, pin_source, pin_series) "  # noqa: S608
-                "VALUES (?, 'pending', ?, ?)",
-                [(i, pin_source, pin_series) for i in item_ids],
+                f"{verb} INTO match_queue (item_id, status, pin_source, pin_series, updated_at) "  # noqa: S608
+                "VALUES (?, 'pending', ?, ?, ?)",
+                [(i, pin_source, pin_series, stamp) for i in item_ids],
             )
             conn.commit()
         finally:

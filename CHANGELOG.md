@@ -4,6 +4,35 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.7] - 2026-12-09
+
+### Added
+- **Issue covers in the grid work like Audiobookshelf's:** the issue number
+  in the top corner (`#12`; magazines show the month, `May 12`); on hover a
+  select circle (top left), an edit pencil (top right, opens the Edit tab), a
+  Read button in the middle, the file type (bottom left) and a ⋮ menu (bottom
+  right: Details, Edit, Match, Read, Download, Select). On touch screens the
+  circle and ⋮ always show. Folder tiles: count top right, ⋮ bottom right.
+- **Select several issues** with the circles (Shift-click for a range). A bar
+  across the top: Select all on this page, **Edit together** (series, volume,
+  year, publisher, imprint, format, age rating, language; add or replace
+  names and tags; empty fields are left alone), **Match** (front of the
+  matcher queue) and **Download** (one zip, streamed, files stored as they
+  are). Up to 500 at a time.
+- **Edit tab:** names and tags are chips (Enter or comma adds, × removes);
+  **Save** keeps the pop-up open, **Save & Close** closes it; **Quick Match**
+  (front of the matcher queue) and **Re-scan** (read the file again now).
+
+### Changed
+- Folder names ending in `- Trades`, `- TPB`, `- One-Shots`, `- Specials` or
+  with `(Collection)` give the series without that (`The Boys - Trades` →
+  "The Boys"). Existing entries are corrected on the next scan from their
+  names alone.
+
+### Planned (with logins and file management)
+- Mark as read / unread (also for a selection), a reading-progress bar along
+  the bottom of each cover, and deleting files. The tiles leave room for them.
+
 ## [0.2.6] - 2026-12-08
 
 ### Fixed

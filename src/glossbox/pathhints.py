@@ -157,6 +157,13 @@ _FOLDER_YEARS = re.compile(
 )
 # "Vol 11", "Vol. 2", "Volume 3", "v1"
 _FOLDER_VOLUME = re.compile(r"\b(?:v(\d{1,3})|vol(?:ume)?\.?\s*(\d{1,3}))\b", re.IGNORECASE)
+# "The Boys - Trades", "The Boys (Collection)": what kind of files a folder
+# holds, not part of the series name.
+_COLLECTION_SUFFIX = re.compile(
+    r"\s*(?:-\s+(?:trades?|tpbs?|collections?|omnibus(?:es)?|one[- ]shots?|specials?)"
+    r"|\((?:collection|complete|trades?|tpbs?|omnibus)\))\s*$",
+    re.IGNORECASE,
+)
 # "01-69": the range of issues a folder holds
 _ISSUE_RANGE = re.compile(r"(?<![\w-])#?\d{1,4}\s*-\s*#?\d{1,4}(?![\w-])")
 
@@ -177,6 +184,8 @@ def folder_info(name: str) -> tuple[str, int | None, str | None]:
         text = text[: vol.start()] + " " + text[vol.end() :]
     text = _ISSUE_RANGE.sub(" ", text)
     text = re.sub(r"\s+", " ", text).strip(" -_.,")
+    for _ in range(2):  # "The Boys (Collection) - Trades"
+        text = _COLLECTION_SUFFIX.sub("", text).strip(" -_.,")
     if not text:
         return name.strip(), None, None
     return text, year, volume
