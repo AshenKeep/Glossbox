@@ -98,14 +98,16 @@ will also handle downloads, to replace Pressarr.
 - Scheduled, consistent backups of the database, with restore from the web
   page or the command line (see [Backups](#backups-and-restore)).
 - **Web interface** (light and dark, works on phones):
-  - A **library switcher** in the top bar. Glossbox goes back to the library
-    and view you used last.
-  - Six ways to browse, chosen per library under **Admin → Libraries**;
+  - A **library switcher** in the top bar. Opening Glossbox (or clicking the
+    logo) shows the **Home** of the library you used last; picking a library
+    from the switcher goes back to the view you used last there.
+  - Seven ways to browse, chosen per library under **Admin → Libraries**;
     readers switch between them with tabs:
 
     | View | What you see |
     |---|---|
-    | **Folders** (default) | The folders exactly as they are laid out on your drive, for example Time → 2020 → each issue |
+    | **Home** (default) | Shelves of covers, each scrolling sideways (arrows, or swipe): **Continue reading** (started, not finished), **Continue series** (the next unread issue of each series or title you've finished an issue of), **Recently added**, **Recent series** (series and titles that just got new issues, with a count), **Discover** (random issues you haven't opened) and **Read again** (finished). About 20 covers each; click a shelf's title for the whole list (up to 200). Empty shelves are left out. Admins pick the shelves per library (**Admin → Libraries → Home shelves**). The reading shelves are each person's own |
+    | **Folders** | The folders exactly as they are laid out on your drive, for example Time → 2020 → each issue |
     | **Titles** | Issues grouped by the title stored inside each file, then by year. Issues saved in the wrong folder still show up under the right title |
     | **Series folders** | Every folder that holds issues becomes its own series, however deep it sits. A year folder shows on its own, for example “2020” |
     | **Publishers** | Pick a publisher, then one of its titles, then a year |
@@ -684,7 +686,7 @@ metadata**; downloads need **Can download files**.
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/` | Opens the library you used last (or the first; `/admin` if there are none) |
-| GET | `/library/{id}?view=&path=&q=&sort=&page=&f_*=` | Browse a library. `view`: `folders`, `titles`, `series`, `publishers`, `years`, `issues`. `path`: folder inside the library. `sort`: `number`, `volume`, `released-asc`, `released`, `title`, `name`, `name-desc`, `publisher`, `pages`, `recent`. Filters: `f_publisher` (`-` = none), `f_year` (`0` = unknown), `f_genre`, `f_tag`, `f_story_arc`, `f_character`, `f_writer`, `f_artist`, `f_status` (`ok`, `check`, `unreadable`) |
+| GET | `/library/{id}?view=&path=&q=&sort=&page=&f_*=` | Browse a library. `view`: `home` (with `shelf=continue`, `next`, `recent`, `recent_series`, `discover` or `again` for one shelf's whole list), `folders`, `titles`, `series`, `publishers`, `years`, `issues`. `path`: folder inside the library. `sort`: `number`, `volume`, `released-asc`, `released`, `title`, `name`, `name-desc`, `publisher`, `pages`, `recent`. Filters: `f_publisher` (`-` = none), `f_year` (`0` = unknown), `f_genre`, `f_tag`, `f_story_arc`, `f_character`, `f_writer`, `f_artist`, `f_status` (`ok`, `check`, `unreadable`) |
 | GET | `/library/{id}/series?name=&year=` | Titles view: one title's years, or one year's issues |
 | GET | `/library/{id}/folder-art?path=` | A folder's `folder.jpg` (or similar) |
 | GET | `/admin/libraries` | Browse views per library (HTML) |
@@ -704,7 +706,7 @@ metadata**; downloads need **Can download files**.
 | GET | `/backups/restore?file=` | Restore page for one backup, with confirmation (HTML) |
 | GET | `/backups/download?file=` | Download one backup |
 | GET | `/api/v1/libraries` | Libraries and their browse view settings |
-| PUT | `/api/v1/libraries/{id}/views` | Set views, sort options and filters: JSON `{"enabled": ["folders", "titles"], "default": "folders", "sorts": ["number", "released"], "filters": ["publisher", "year"]}` (`sorts` and `filters` optional) |
+| PUT | `/api/v1/libraries/{id}/views` | Set views, sort options, filters and Home shelves: JSON `{"enabled": ["home", "folders", "titles"], "default": "home", "sorts": ["number", "released"], "filters": ["publisher", "year"], "shelves": ["continue", "next", "recent"]}` (`sorts`, `filters` and `shelves` optional) |
 | POST | `/api/v1/items/{id}/metadata` | Apply a record: JSON `{"source": "metron", "source_id": "123"}` |
 | POST | `/api/v1/items/{id}/metadata/remove` | Remove online details: JSON `{"source": "metron"}`, or `{}` for all; the file is re-read |
 | POST | `/api/v1/items/{id}/metadata/skip` | Take an issue off the review list |

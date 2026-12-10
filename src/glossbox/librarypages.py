@@ -3,7 +3,15 @@ filters readers are offered."""
 
 from __future__ import annotations
 
-from glossbox.browse import FILTER_HELP, FILTERS, SORT_HELP, SORT_LABELS, VIEWS, view_help
+from glossbox.browse import (
+    FILTER_HELP,
+    FILTERS,
+    SHELVES,
+    SORT_HELP,
+    SORT_LABELS,
+    VIEWS,
+    view_help,
+)
 from glossbox.layout import e
 
 
@@ -36,6 +44,10 @@ def _library_card(lib: dict, config: dict, available: set[str]) -> str:
         _check("sorts", key, key in config["sorts"], label, SORT_HELP[key])
         for key, label in SORT_LABELS.items()
     )
+    shelf_rows = "".join(
+        _check("shelves", key, key in config.get("shelves", list(SHELVES)), label, help_text)
+        for key, (label, help_text) in SHELVES.items()
+    )
     filter_rows = "".join(
         _check(
             "filters",
@@ -61,6 +73,16 @@ def _library_card(lib: dict, config: dict, available: set[str]) -> str:
     <thead><tr><th>View</th><th>What readers see</th><th class=center>Opens first</th></tr></thead>
     <tbody>{"".join(view_rows)}</tbody>
   </table>
+  <details class=settings-more>
+    <summary>Home shelves</summary>
+    <table class=table>
+      <thead><tr><th>Shelf</th><th>What it shows</th></tr></thead>
+      <tbody>{shelf_rows}</tbody>
+    </table>
+    <p class=muted style='padding:0 1.15rem'>Shelves on this library's Home tab, for
+    everyone. Each person's reading shelves use their own reading progress; empty
+    shelves are left out.</p>
+  </details>
   <details class=settings-more>
     <summary>Sort options and filters</summary>
     <div class=settings-cols>
@@ -117,7 +139,7 @@ document.querySelectorAll('.view-form').forEach(function (form) {{
     try {{
       const r = await fetch('/api/v1/libraries/' + form.dataset.library + '/views', {{
         method: 'PUT', headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{ enabled: enabled, default: def, sorts: pick('sorts'), filters: pick('filters') }})
+        body: JSON.stringify({{ enabled: enabled, default: def, sorts: pick('sorts'), filters: pick('filters'), shelves: pick('shelves') }})
       }});
       const data = await r.json();
       if (!r.ok) {{ status.textContent = data.detail || 'Could not save.'; return; }}

@@ -765,3 +765,30 @@ document.addEventListener("click", function (ev) {
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
   sendJson(b.dataset.api, b.dataset.method || "POST", null, b.dataset.then, b);
 });
+
+
+// ---- Home shelves: arrows scroll a row by most of its width -------------------------
+(function () {
+  function update(row) {
+    const head = row.parentNode.querySelector(".shelf-head");
+    if (!head) return;
+    const [prev, next] = head.querySelectorAll(".shelf-arrow");
+    const room = row.scrollWidth - row.clientWidth;
+    prev.hidden = next.hidden = room < 4;
+    prev.disabled = row.scrollLeft < 4;
+    next.disabled = row.scrollLeft > room - 4;
+  }
+  function all() { document.querySelectorAll(".shelf-row").forEach(update); }
+  document.addEventListener("click", function (ev) {
+    const b = ev.target.closest(".shelf-arrow");
+    if (!b) return;
+    const row = b.closest(".shelf").querySelector(".shelf-row");
+    row.scrollBy({ left: Number(b.dataset.dir) * row.clientWidth * 0.85, behavior: "smooth" });
+  });
+  document.querySelectorAll(".shelf-row").forEach(function (row) {
+    row.addEventListener("scroll", function () { update(row); }, { passive: true });
+  });
+  window.addEventListener("resize", all);
+  window.addEventListener("load", all);
+  all();
+})();

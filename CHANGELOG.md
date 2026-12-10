@@ -4,6 +4,27 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-10
+
+### Added
+- **Home tab** in every library, like Audiobookshelf's home screen: shelves
+  of covers that scroll sideways (arrows on the row, swipe on touch):
+  Continue reading, Continue series (the next unread issue of each series or
+  title you've finished an issue of), Recently added, Recent series (stacked
+  cover with a count), Discover (random unopened issues) and Read again.
+  About 20 covers per shelf; a shelf's title opens the whole list (up to
+  200). Empty shelves are left out, and everything respects each person's
+  libraries, hidden folders and age limit.
+- **Admin → Libraries → Home shelves:** choose which shelves each library's
+  Home shows.
+
+### Changed
+- Home is the first view of every library, and opening Glossbox (or clicking
+  the logo) shows the Home of the library you used last. Libraries set up
+  before 0.3.1 get Home added in front of their views; an admin can turn it
+  off or choose another first view under Admin → Libraries.
+- A search typed while on Home searches every issue of the library.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

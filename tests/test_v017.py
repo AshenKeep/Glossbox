@@ -129,10 +129,11 @@ def test_logo_returns_to_last_library_and_view(two_libs: Settings):
     comics = _lib_id(two_libs, "Comics")
     with TestClient(create_app(two_libs)) as client:
         first = client.get("/", follow_redirects=False)
-        assert first.headers["location"] == f"/library/{comics}"  # nothing remembered yet
+        # Since 0.3.1 the logo opens the library's Home tab.
+        assert first.headers["location"] == f"/library/{comics}?view=home"  # nothing remembered yet
         client.get(f"/library/{mags}", params={"view": "titles"})
         again = client.get("/", follow_redirects=False)
-        assert again.headers["location"] == f"/library/{mags}"
+        assert again.headers["location"] == f"/library/{mags}?view=home"
         page = client.get(f"/library/{mags}").text  # no view given: the remembered one
         tabs = page.split("<nav class=tabs", 1)[1].split("</nav>", 1)[0]
         assert ">Titles</a>" in tabs.split("class='on'", 1)[1].split("</a>", 1)[0] + "</a>"
@@ -168,7 +169,7 @@ def test_admin_view_settings(two_libs: Settings):
         assert bad.status_code == 400
         listed = {lib["name"]: lib["views"] for lib in client.get("/api/v1/libraries").json()}
         assert listed["Magazines"]["default"] == "issues"
-        assert listed["Comics"]["default"] == "folders"
+        assert listed["Comics"]["default"] == "home"  # Home opens first since 0.3.1
 
 
 def test_folder_art(two_libs: Settings):
@@ -202,11 +203,11 @@ def test_view_config_defaults_and_resolve(tmp_path: Path):
     conn = db.connect(tmp_path / "x.db")
     db.migrate(conn)
     config = browse.view_config(conn, 1)
-    assert config["enabled"] == list(browse.VIEWS) and config["default"] == "folders"
+    assert config["enabled"] == list(browse.VIEWS) and config["default"] == "home"
     assert config["sorts"] == list(browse.ALL_SORTS)
     assert config["filters"] == list(browse.FILTERS)  # comic library default
     assert browse.resolve_view(config, "bogus", "titles") == "titles"
-    assert browse.resolve_view(config, None, None) == "folders"
+    assert browse.resolve_view(config, None, None) == "home"
     conn.close()
 
 

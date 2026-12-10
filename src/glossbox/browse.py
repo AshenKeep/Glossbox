@@ -39,6 +39,11 @@ from glossbox.layout import e
 PER_PAGE = 60
 
 VIEWS: dict[str, tuple[str, str]] = {
+    "home": (
+        "Home",
+        "Shelves: what you're reading, the next issue of what you've been reading, "
+        "what's new, and something to discover.",
+    ),
     "folders": (
         "Folders",
         "Browse the folders exactly as they are laid out on your drive, "
@@ -62,7 +67,21 @@ VIEWS: dict[str, tuple[str, str]] = {
     "years": ("Years", "Pick a year to see everything released that year."),
     "issues": ("All issues", "Every issue in the library in one big grid."),
 }
-DEFAULT_VIEW = "folders"
+DEFAULT_VIEW = "home"
+
+# Home screen shelves, in the order they're shown. Admins choose which appear,
+# per library (Admin → Libraries).
+SHELVES: dict[str, tuple[str, str]] = {
+    "continue": ("Continue reading", "Issues you've started but not finished."),
+    "next": (
+        "Continue series",
+        "The next unread issue of each series or title you've been reading.",
+    ),
+    "recent": ("Recently added", "The newest files."),
+    "recent_series": ("Recent series", "Series and titles that just got new issues."),
+    "discover": ("Discover", "Issues picked at random that you haven't opened."),
+    "again": ("Read again", "Issues you've finished."),
+}
 
 # The same descriptions with comic examples, for comic libraries.
 COMIC_VIEW_HELP = {
@@ -183,6 +202,7 @@ def default_config(kind: str = "comic") -> dict:
         "default": DEFAULT_VIEW,
         "sorts": list(ALL_SORTS),
         "filters": list(DEFAULT_FILTERS.get(kind, DEFAULT_FILTERS["comic"])),
+        "shelves": list(SHELVES),
     }
 
 
@@ -199,11 +219,16 @@ def view_config(conn: sqlite3.Connection, lib_id: int, kind: str = "comic") -> d
     if not isinstance(saved, dict):
         return config
     enabled = [v for v in saved.get("enabled", []) if v in VIEWS]
+    default = saved.get("default")
+    if "shelves" not in saved and enabled:
+        # Saved before Home existed (0.3.0 and older): add Home and open it first.
+        enabled = ["home", *enabled]
+        default = "home"
     if enabled:
         config["enabled"] = enabled
-    config["default"] = (
-        saved.get("default") if saved.get("default") in config["enabled"] else config["enabled"][0]
-    )
+    config["default"] = default if default in config["enabled"] else config["enabled"][0]
+    if isinstance(saved.get("shelves"), list):
+        config["shelves"] = [k for k in SHELVES if k in saved["shelves"]]
     if isinstance(saved.get("sorts"), list):
         sorts = [s for s in ALL_SORTS if s in saved["sorts"]]
         config["sorts"] = sorts or list(ALL_SORTS)
@@ -220,6 +245,7 @@ def save_view_config(
     sorts: list[str] | None = None,
     filters: list[str] | None = None,
     kind: str = "comic",
+    shelves: list[str] | None = None,
 ) -> dict:
     enabled = [v for v in VIEWS if v in enabled]
     if not enabled:
@@ -232,6 +258,7 @@ def save_view_config(
         "default": default,
         "sorts": current["sorts"] if sorts is None else [s for s in ALL_SORTS if s in sorts],
         "filters": current["filters"] if filters is None else [f for f in FILTERS if f in filters],
+        "shelves": current["shelves"] if shelves is None else [k for k in SHELVES if k in shelves],
     }
     if not value["sorts"]:
         raise ValueError("turn on at least one sort option")

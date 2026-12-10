@@ -41,6 +41,7 @@ from glossbox import (
     backuppages,
     browse,
     db,
+    home,
     layout,
     librarypages,
     logpages,
@@ -78,6 +79,7 @@ class ViewSettings(BaseModel):
     default: str
     sorts: list[str] | None = None
     filters: list[str] | None = None
+    shelves: list[str] | None = None
 
 
 # Folder art files, checked in this order (the usual media-server names).
@@ -463,6 +465,9 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         wanted = request.cookies.get(LIB_COOKIE, "")
         ids = {str(int(lib["id"])) for lib in libs}
         target = wanted if wanted in ids else str(int(libs[0]["id"]))
+        # Opening Glossbox (or clicking the logo) shows that library's Home.
+        if "home" in lib_config(int(target))["enabled"]:
+            return RedirectResponse(f"/library/{target}?view=home", status_code=302)
         return RedirectResponse(f"/library/{target}", status_code=302)
 
     @app.get("/library/{library_id}", response_class=HTMLResponse, include_in_schema=False)
@@ -501,7 +506,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         c = db.connect(settings.db_path)
         try:
             pg = make_page(request, lib, config, chosen, sort, page, q, c)
-            if chosen == "folders":
+            shelf = request.query_params.get("shelf", "")
+            if chosen == "home" and not q:
+                body = home.shelf_page(c, pg, shelf) if shelf else home.home_page(c, pg)
+            elif chosen == "home":
+                body = browse.issues_page(c, pg)  # a search from Home searches every issue
+            elif chosen == "folders":
                 body = browse.folders_page(c, pg, path or "", art_url, menu_url)
             elif chosen == "series":
                 body = browse.series_folders_page(c, pg, None if path is None else path)
@@ -1266,7 +1276,14 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         c = db.connect(settings.db_path)
         try:
             return browse.save_view_config(
-                c, library_id, body.enabled, body.default, body.sorts, body.filters, lib["kind"]
+                c,
+                library_id,
+                body.enabled,
+                body.default,
+                body.sorts,
+                body.filters,
+                lib["kind"],
+                body.shelves,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None

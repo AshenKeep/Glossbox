@@ -26,6 +26,7 @@
 | `src/glossbox/db.py` | Database schema, migrations, library sync |
 | `src/glossbox/scanner.py` | Walks libraries, decides what changed, updates the index |
 | `src/glossbox/pathhints.py` | Works out title, year and issue from the folder layout |
+| `src/glossbox/home.py` | A library's Home tab: the shelf queries (reading progress, newest, random) and their rows of covers |
 | `src/glossbox/auth.py` | Passwords (scrypt), sessions, the signed-in user (`current()`), what each user may see (`access_sql`, `User.sees_item`), the sign-in slow-down, owner recovery |
 | `src/glossbox/userpages.py` | The middleware that checks every request, and the sign-in, setup, recovery, Account and Admin → Users pages and APIs, reading progress |
 | `src/glossbox/selection.py` | Actions on several issues: the Edit together form and merge rules, the streamed zip download |
@@ -414,3 +415,20 @@ Owner recovery: `GLOSSBOX_RECOVERY=true` makes `cli serve` call
 `auth.announce_recovery()`, which stores a hashed single-use token (1 hour) in
 `recovery_links` and prints the link with `print()` to stderr, so it reaches
 `docker compose logs` but not the log files that admins can read on /logs.
+
+## Home shelves
+
+`home.home_page()` draws the shelves in `browse.SHELVES` that the library's
+view config lists under `shelves` (saved with the views on Admin →
+Libraries; configs saved before 0.3.1 have no `shelves` key, so
+`view_config` adds `home` in front and makes it the default). Each shelf is a
+query limited by `auth.access_sql()`: continue / read again join
+`reading_progress` for the signed-in user (`finished` 0 / 1, newest first),
+recently added orders by `added_at`, discover takes `ORDER BY RANDOM()` among
+issues with no progress row, recent series groups by `TITLE_KEY` by newest
+`added_at`. Continue series takes the series with a finished issue (most
+recently read first), orders each series' issues (issue number when usable,
+else release date) and picks the first unfinished issue after the furthest
+finished one, skipping it if it is already started. Rows are
+`.grid.shelf-row` (a flex row that scrolls sideways; still `.grid`, so the
+pop-up's ‹ › keep working); `?view=home&shelf=<key>` shows a whole shelf.
