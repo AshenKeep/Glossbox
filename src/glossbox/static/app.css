@@ -77,13 +77,13 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
   font-size: 1.15rem; text-decoration: none; white-space: nowrap;
 }
 .brand:hover { text-decoration: none; }
-.brand .logo { width: 30px; height: 30px; flex: none; }
-.brand .lg-paper { fill: var(--logo-paper); }
-.brand .lg-b1 { stroke: var(--logo-back1); fill: var(--logo-paper); }
-.brand .lg-b2 { stroke: var(--logo-back2); fill: var(--logo-paper); }
-.brand .lg-g { stroke: var(--logo-g); }
-.brand .wordmark span { font-weight: 300; }
-.brand .wordmark b { font-weight: 700; }
+.brand .logo, .auth-brand .logo { width: 30px; height: 30px; flex: none; }
+.brand .lg-paper, .auth-brand .lg-paper { fill: var(--logo-paper); }
+.brand .lg-b1, .auth-brand .lg-b1 { stroke: var(--logo-back1); fill: var(--logo-paper); }
+.brand .lg-b2, .auth-brand .lg-b2 { stroke: var(--logo-back2); fill: var(--logo-paper); }
+.brand .lg-g, .auth-brand .lg-g { stroke: var(--logo-g); }
+.brand .wordmark span, .auth-brand .wordmark span { font-weight: 300; }
+.brand .wordmark b, .auth-brand .wordmark b { font-weight: 700; }
 .brand small { font-weight: 400; font-size: .75rem; }
 .grow { flex: 1; }
 
@@ -262,7 +262,8 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 td.path { word-break: break-all; }
 .table-wrap { overflow-x: auto; }
 
-select, input[type="text"], input[type="search"] {
+select, input[type="text"], input[type="search"], input[type="password"], input:not([type]),
+textarea {
   font: inherit; padding: .4rem .6rem; border-radius: 6px;
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
 }
@@ -546,20 +547,57 @@ body.selecting .tile .t-num { opacity: 1; }
 .select-count { font-size: 1.15rem; font-weight: 600; }
 
 /* Chips (names and tags on the Edit tab) */
-.chips { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; min-height: 2.5rem;
+.chip-box { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; min-height: 2.5rem;
   padding: .3rem .4rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
   cursor: text; }
-.chips:focus-within { border-color: var(--primary); }
-.chip { display: inline-flex; align-items: center; gap: .2rem; padding: .18rem .3rem .18rem .6rem;
+.chip-box:focus-within { border-color: var(--primary); }
+.chip-box .chip { display: inline-flex; align-items: center; gap: .2rem; padding: .18rem .3rem .18rem .6rem;
   border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: .82rem; }
 .chip-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1;
   padding: 0 .2rem; border-radius: 50%; }
 .chip-x:hover { color: var(--danger); }
-.edit-form .chips .chip-input { flex: 1 1 8rem; border: 0; background: transparent; padding: .25rem;
+.edit-form .chip-box .chip-input { flex: 1 1 8rem; border: 0; background: transparent; padding: .25rem;
   min-width: 6rem; }
-.edit-form .chips .chip-input:focus { outline: none; }
+.edit-form .chip-box .chip-input:focus { outline: none; }
 .edit-actions { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 1rem; }
 .lists-mode { border: 0; padding: 0; margin: .8rem 0 0; display: flex; gap: 1.2rem; flex-wrap: wrap; }
 .lists-mode legend { font-weight: 600; margin-bottom: .3rem; }
 label.inline { display: inline-flex; gap: .4rem; align-items: center; font-weight: 400; }
 .edit-form input[type=radio] { width: auto; padding: 0; }
+
+/* ---- reading progress on covers: green = finished, yellow = how far ---- */
+.tile .t-progress { position: absolute; left: 0; bottom: 0; height: 4px; z-index: 2;
+  background: #f5b301; border-radius: 0 2px 0 0; pointer-events: none; }
+.tile .t-progress.done { width: 100%; background: #2fb66b; border-radius: 0; }
+.progress-line { align-items: center; }
+
+/* ---- sign-in pages ---- */
+body.bare { min-height: 100vh; display: grid; place-items: center; }
+.auth-page { width: min(26rem, 92vw); padding: 2rem 0; }
+.auth-brand { display: flex; align-items: center; gap: .6rem; justify-content: center; margin-bottom: 1.2rem;
+  font-size: 1.6rem; }
+.auth-brand .logo { width: 2.6rem; height: 2.6rem; flex: none; }
+.auth-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.4rem 1.5rem; }
+.auth-card h1 { margin: 0 0 1rem; font-size: 1.35rem; }
+.auth-form { display: grid; gap: .8rem; }
+.auth-form label, .card-form label:not(.inline) { display: grid; gap: .3rem; font-weight: 600; font-size: .88rem; }
+.auth-form input, .card-form input:not([type=checkbox]):not([type=radio]), .card-form select,
+.card-form textarea { width: 100%; }
+.auth-form .btn { justify-content: center; margin-top: .3rem; }
+.small { font-size: .8rem; }
+.card-form { display: grid; gap: .7rem; max-width: 52rem; }
+.card-form h3 { margin: .8rem 0 0; font-size: 1rem; }
+.checks { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; }
+.checks legend { font-weight: 600; font-size: .88rem; margin-bottom: .3rem; }
+.bad-text { color: var(--danger); }
+.menu-note { display: block; padding: .45rem .8rem; font-size: .82rem; }
+.menu-form { margin: 0; }
+.menu-form button { all: unset; display: block; box-sizing: border-box; width: 100%; padding: .45rem .8rem;
+  cursor: pointer; border-radius: 6px; }
+.menu-form button:hover, .menu-form button:focus-visible { background: var(--surface-2); }
+.btn.danger { border-color: var(--danger); }
+.page > h2, .card-form + h2, .card + h2, .actions + h2 { margin-top: 1.8rem; margin-bottom: .6rem; }
+.page > h1 + p, .page > h1 + .muted { margin-top: .4rem; }
+.card-form select { max-width: 22rem; }
+.card-form .edit-grid textarea { min-height: 4.5rem; font-family: inherit; }
+.auth-form input { padding: .55rem .7rem; }

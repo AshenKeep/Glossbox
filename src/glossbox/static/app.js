@@ -1,3 +1,26 @@
+// Changes made from a signed-in page carry the session's anti-forgery token.
+(function () {
+  const meta = document.querySelector("meta[name=csrf-token]");
+  if (!meta) return;
+  const token = meta.content;
+  const plain = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    init = init || {};
+    const method = (init.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      const headers = new Headers(init.headers || {});
+      headers.set("X-CSRF-Token", token);
+      init.headers = headers;
+    }
+    return plain(input, init);
+  };
+})();
+
+function canDo(what) {
+  // body data-can-edit / data-can-download ("0" = no); missing means yes.
+  return document.body.dataset[what] !== "0";
+}
+
 /* Glossbox pages: issue details pop-up over the cover grid.
  *
  * Clicking an issue cover opens its details over the grid instead of leaving
@@ -422,12 +445,14 @@ document.addEventListener("change", async function (ev) {
     menu.className = "tile-pop";
     menu.dataset.id = id;
     menu.setAttribute("role", "menu");
+    const finished = more.closest(".tile").dataset.read === "finished";
     const items = [
       ["details", "Details"],
-      ["edit", "Edit"],
-      ["match", "Match"],
+      canDo("canEdit") ? ["edit", "Edit"] : null,
+      canDo("canEdit") ? ["match", "Match"] : null,
       more.dataset.canRead === "1" ? ["read", "Read"] : null,
-      ["download", "Download"],
+      finished ? ["unread", "Mark as unread"] : ["read-done", "Mark as read"],
+      canDo("canDownload") ? ["download", "Download"] : null,
       ["select", "Select"],
     ].filter(Boolean);
     menu.innerHTML = items.map(function (x) {
@@ -451,6 +476,8 @@ document.addEventListener("change", async function (ev) {
         location.href = "/item/" + id + "/download";
       } else if (act === "select") {
         window.glossboxSelect(id, true);
+      } else if (act === "read-done" || act === "unread") {
+        markRead([id], act === "read-done");
       }
     });
     menu.querySelector("button").focus();
@@ -485,9 +512,11 @@ document.addEventListener("change", async function (ev) {
       bar.innerHTML =
         '<span class="select-count"></span><span class="grow"></span>' +
         '<button type="button" class="btn" data-sel="all">Select all on this page</button>' +
-        '<button type="button" class="btn" data-sel="edit">Edit together</button>' +
-        '<button type="button" class="btn" data-sel="match">Match</button>' +
-        '<button type="button" class="btn" data-sel="download">Download</button>' +
+        '<button type="button" class="btn" data-sel="read">Mark read</button>' +
+        '<button type="button" class="btn" data-sel="unread">Mark unread</button>' +
+        (canDo("canEdit") ? '<button type="button" class="btn" data-sel="edit">Edit together</button>' +
+          '<button type="button" class="btn" data-sel="match">Match</button>' : "") +
+        (canDo("canDownload") ? '<button type="button" class="btn" data-sel="download">Download</button>' : "") +
         '<button type="button" class="icon-btn" data-sel="clear" title="Clear the selection (Esc)" aria-label="Clear the selection">&#10005;</button>';
       document.body.appendChild(bar);
       bar.addEventListener("click", action);
@@ -549,6 +578,9 @@ document.addEventListener("change", async function (ev) {
     if (what === "clear") { chosen.clear(); draw(); }
     else if (what === "all") { tiles().forEach(function (t) { chosen.add(t.dataset.id); }); draw(); }
     else if (what === "download") { location.href = "/items/download?ids=" + ids(); }
+    else if (what === "read" || what === "unread") {
+      markRead(Array.from(chosen), what === "read");
+    }
     else if (what === "match") {
       b.disabled = true;
       try {
@@ -605,7 +637,7 @@ function upgradeChips(scope) {
   (scope || document).querySelectorAll("input[data-chips]:not([data-chipped])").forEach(function (input) {
     input.dataset.chipped = "1";
     const box = document.createElement("div");
-    box.className = "chips";
+    box.className = "chip-box";
     const typer = document.createElement("input");
     typer.className = "chip-input";
     typer.placeholder = input.placeholder;
@@ -659,3 +691,77 @@ function upgradeChips(scope) {
 new MutationObserver(function () { upgradeChips(document); })
   .observe(document.documentElement, { childList: true, subtree: true });
 upgradeChips(document);
+
+
+// ---- reading progress: Mark as read / unread -----------------------------------------
+async function markRead(ids, finished) {
+  try {
+    const r = await fetch("/api/v1/items/progress", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ids.map(Number), finished: finished }),
+    });
+    if (!r.ok) throw new Error(await readError(r));
+    location.reload();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+document.addEventListener("click", function (ev) {
+  const b = ev.target.closest("[data-mark-read]");
+  if (!b) return;
+  ev.preventDefault();
+  markRead([b.dataset.markRead], b.dataset.finished === "true");
+});
+
+// ---- account and user forms (send JSON, show the answer) ------------------------------
+function formStatus(el, text, bad) {
+  const box = el.closest("form, .actions") || el.parentNode;
+  const status = box.querySelector(".form-status");
+  if (status) {
+    status.textContent = text;
+    status.classList.toggle("bad-text", !!bad);
+  } else if (bad) {
+    alert(text);
+  }
+}
+async function sendJson(url, method, body, then, el) {
+  formStatus(el, "Saving…");
+  try {
+    const r = await fetch(url, {
+      method: method, headers: { "Content-Type": "application/json" },
+      body: body === null ? undefined : JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(await readError(r));
+    const data = await r.json().catch(function () { return {}; });
+    if (then === "reload") location.reload();
+    else if (then && then.charAt(0) === "/") location.href = then;
+    else formStatus(el, data.done || "Done.");
+  } catch (err) {
+    formStatus(el, err.message, true);
+  }
+}
+document.addEventListener("submit", function (ev) {
+  const form = ev.target;
+  if (!form.matches || !form.matches(".api-form")) return;
+  ev.preventDefault();
+  const body = {};
+  const libs = [], hidden = {};
+  let hasLibs = false;
+  form.querySelectorAll("input[name], select[name], textarea[name]").forEach(function (el) {
+    if (el.name === "libraries") { hasLibs = true; if (el.checked) libs.push(Number(el.value)); }
+    else if (el.name.indexOf("hidden:") === 0) hidden[el.name.slice(7)] = el.value;
+    else if (el.type === "checkbox") body[el.name] = el.checked;
+    else body[el.name] = el.value;
+  });
+  if (hasLibs) body.libraries = libs;
+  if (Object.keys(hidden).length) body.hidden = hidden;
+  sendJson(form.dataset.url, form.dataset.method || "POST", body, form.dataset.then, form.querySelector("[type=submit]"))
+    .then(function () { form.querySelectorAll("input[type=password]").forEach(function (p) { p.value = ""; }); });
+});
+document.addEventListener("click", function (ev) {
+  const b = ev.target.closest("button[data-api]");
+  if (!b) return;
+  ev.preventDefault();
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  sendJson(b.dataset.api, b.dataset.method || "POST", null, b.dataset.then, b);
+});

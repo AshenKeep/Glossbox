@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
+from glossbox import auth
 from glossbox.layout import ICONS, e
 from glossbox.timefmt import local
 
@@ -166,6 +167,18 @@ def _details(
         "<span class=muted>No cover</span></div>"
     )
     summary = f"<p>{e(item['summary'])}</p>" if item.get("summary") else ""
+    user = auth.current()
+    download_btn = (
+        f"<a class='btn lg' href='/item/{item_id}/download'>{ICONS['download']} Download</a>"
+        if user is None or user.may_download
+        else ""
+    )
+    match_btn = (
+        f"<button class='btn lg' type=button data-goto-tab=match>{ICONS['search']} Find metadata</button>"
+        if user is None or user.may_edit
+        else ""
+    )
+    progress_html = _progress_line(item_id, user)
     return f"""
   <div class=detail>
     <div>{cover}</div>
@@ -174,9 +187,9 @@ def _details(
         <h1 class=page-title>{e(title)}</h1></div>
       {alerts}
       <div class=actions>{read_btn}
-        <a class='btn lg' href='/item/{item_id}/download'>{ICONS["download"]} Download</a>
-        <button class='btn lg' type=button data-goto-tab=match>{ICONS["search"]} Find metadata</button>
+        {download_btn}{match_btn}
       </div>
+      {progress_html}
       {summary}
       <div class=card><div class=card-body><dl class=props>{props}</dl></div></div>
     </div>
@@ -212,3 +225,21 @@ def item_panel(
     """The issue details for the pop-up. The page fills in the Read button's way back."""
     details = _details(item, lib, crumbs_list, crumbs_list[-1][1], meta, filters, links)
     return wrap(details) if wrap else details
+
+
+def _progress_line(item_id: int, user: auth.User | None) -> str:
+    """Where the signed-in user is in this issue, with Mark read / unread."""
+    if user is None:
+        return ""
+    done = user.progress(item_id)
+    if done and done[2]:
+        text, mark = "Finished", ("Mark as unread", "false")
+    elif done:
+        text, mark = f"Read to page {done[0]} of {done[1]}", ("Mark as read", "true")
+    else:
+        text, mark = "Not started", ("Mark as read", "true")
+    return (
+        f"<div class='actions progress-line'><span class=muted>{e(text)}</span>"
+        f"<button class=btn type=button data-mark-read='{item_id}' data-finished={mark[1]}>"
+        f"{mark[0]}</button></div>"
+    )

@@ -22,7 +22,8 @@
  *          controls. While zoomed in, a tap only shows or hides the controls.
  *
  * Mode, fit and direction are remembered in this browser. Reading position is
- * not saved yet; the URL (#p=12) holds the current page so reloads stay put.
+ * saved per user (see saveProgress), and the URL (#p=12) holds the current
+ * page so reloads stay put.
  */
 (function () {
   "use strict";
@@ -55,6 +56,24 @@
   const rotOf = (i) => ((rot.all || 0) + (rot.pages[i] || 0)) % 360;
   const hash = /p=(\d+)/.exec(location.hash);
   if (hash) index = Math.min(N - 1, Math.max(0, parseInt(hash[1], 10) - 1));
+  else if (C.start) index = Math.min(N - 1, Math.max(0, C.start - 1));  // where you stopped
+
+  // Reading progress: the furthest page on screen, sent a moment after it
+  // settles (so flicking through doesn't send every page).
+  let progressTimer = null, lastSent = 0;
+  function saveProgress(page) {
+    if (!C.csrf || page === lastSent) return;
+    clearTimeout(progressTimer);
+    progressTimer = setTimeout(function () {
+      lastSent = page;
+      fetch("/api/v1/progress/" + C.id, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": C.csrf },
+        body: JSON.stringify({ page: page, pages: N }),
+        keepalive: true,
+      }).catch(function () { /* offline: the next page turn tries again */ });
+    }, 1200);
+  }
 
   // ---- page URLs --------------------------------------------------------------
   function bucket(w) {
@@ -241,6 +260,7 @@
     counter.textContent = label + " / " + N;
     slider.value = String(v[0] + 1);
     history.replaceState(null, "", "#p=" + (v[0] + 1));
+    saveProgress(v[v.length - 1] + 1);
   }
 
   function updateControls() {

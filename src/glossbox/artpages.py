@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlencode
 
+from glossbox import auth
 from glossbox.layout import e
 from glossbox.metadata.base import Candidate, Source
 from glossbox.metadatapages import _candidate_row, _links_card, _post_button, _source_note
@@ -52,16 +53,19 @@ def _google(q: str) -> str:
 
 def tabs(item: dict, details_html: str, edit_html: str, cover_html: str, match_html: str) -> str:
     item_id = int(item["id"])
+    user = auth.current()
+    # Only people who may edit get the Edit, Cover and Match tabs.
+    shown = TABS if user is None or user.may_edit else TABS[:1]
     buttons = "".join(
         f"<button type=button role=tab data-tab='{key}' class='{'on' if key == 'details' else ''}' "
         f"aria-selected={'true' if key == 'details' else 'false'}>{label}</button>"
-        for key, label in TABS
+        for key, label in shown
     )
     panels = {"details": details_html, "edit": edit_html, "cover": cover_html, "match": match_html}
     body = "".join(
         f"<section class=tab-panel data-panel='{key}' role=tabpanel"
         f"{'' if key == 'details' else ' hidden'}>{panels[key]}</section>"
-        for key, _label in TABS
+        for key, _label in shown
     )
     return f"<div class=tabs-box data-item-id='{item_id}'><div class=tabbar role=tablist>{buttons}</div>{body}</div>"
 

@@ -13,9 +13,10 @@ themselves and organising them into a folder layout you choose. Eventually it
 will also handle downloads, to replace Pressarr.
 
 > **Status: early.** Glossbox scans your libraries **read-only**, lets you
-> browse and read them in the browser, and has an Admin area for scans, logs
-> and backups. There is **no login yet**, so run it only on a trusted test
-> network. Login and OPDS come next.
+> browse and read them in the browser, and has an Admin area for scans, logs,
+> backups and users. Everything needs signing in (see [Users and
+> sign-in](#users-and-sign-in)). Put HTTPS (a reverse proxy) in front of it
+> before exposing it beyond your network. OPDS for reading apps comes next.
 
 ## What works now
 
@@ -175,11 +176,12 @@ will also handle downloads, to replace Pressarr.
       format, age rating or language on all of them, and add names and tags
       (or replace them). Only what you fill in changes,
     - **Match:** put them at the front of the matcher queue,
-    - **Download:** one zip of the original files, made while it downloads.
+    - **Download:** one zip of the original files, made while it downloads,
+    - **Mark read** / **Mark unread** (see [Users and sign-in](#users-and-sign-in)).
 
     Up to 500 issues at a time, on the page you're on. Esc or ✕ clears the
-    selection. Mark as read, reading progress on the covers and deleting
-    files come later, with logins and file management (see the Roadmap).
+    selection. **Mark read** / **Mark unread** are there too. Deleting
+    files comes later, with file management (see the Roadmap).
   - **Clicking an issue opens its details in a pop-up** over the grid. Close
     it with the X, Esc, a click outside or the browser's Back button; you stay
     where you were. ‹ › (or the arrow keys) step through the issues on the
@@ -277,8 +279,9 @@ you only pull it. There is no building on your server.
    `docker compose up -d`
 5. Watch the first scan in the logs:
    `docker compose logs -f glossbox`
-6. Open Glossbox (the first library opens; scan progress is under
-   **Admin → Status**):
+6. Open Glossbox. The first visit asks you to create the **owner** account
+   (the main admin); after that the first library opens, and scan progress is
+   under **Admin → Status**:
    `http://<host>:8080/`
    Use `http://`, not `https://`. Glossbox serves plain HTTP; HTTPS comes from
    a reverse proxy in front of it when it is exposed.
@@ -359,6 +362,9 @@ explanation.
 | `GLOSSBOX_BACKUP_KEEP` | `7` | Number of backups to keep (minimum 1) |
 | `GLOSSBOX_BACKUP_INCLUDE_COVERS` | `false` | Also back up cover thumbnails |
 | `GLOSSBOX_PAGE_CACHE_MB` | `1024` | Disk space for the reader's page cache in `config/cache/pages`; oldest removed first; `0` = off |
+| `GLOSSBOX_SESSION_DAYS` | `30` | How long a sign-in lasts before signing in again (minimum 1) |
+| `GLOSSBOX_RECOVERY` | `false` | `true` + restart prints a one-time owner password reset link to the console (see [Forgotten owner password](#forgotten-owner-password)) |
+| `GLOSSBOX_TRUSTED_PROXIES` | *(empty)* | Address(es) of your reverse proxy, comma-separated (or `*`). Glossbox then believes its `X-Forwarded-For` / `-Proto` headers, so it sees each visitor's real address (for the sign-in slow-down) and that the connection is HTTPS (sign-in cookies are then sent only over HTTPS) |
 | `GLOSSBOX_METADATA_SOURCES` | all six | Online sources that may be used, comma-separated: `metron`, `comicvine`, `gcd`, `wikidata`, `internetarchive`, `googlebooks` |
 | `GLOSSBOX_METADATA_OCR` | `true` | When matching a magazine with no date in its name or PDF text, read the date off its cover with OCR (ocrs). `false` = never. Give the container 2 GB of memory with this on (see below) |
 | `GLOSSBOX_METADATA_AUTO` | `true` | Match new files automatically (certain matches only). `false` turns it off everywhere; per library on Admin → Metadata |
@@ -390,6 +396,75 @@ to apply it.
 Libraries in `GLOSSBOX_LIBRARIES` are added on start-up, and their path or kind
 is updated if it changed. A library you remove from the list is **not** deleted
 from the index; managing libraries moves to the admin page in a later step.
+
+## Users and sign-in
+
+Everything in Glossbox needs signing in, apart from the sign-in page itself and
+`/healthz` (for the Docker health check).
+
+**The first visit** shows a setup page that creates the **owner**: the main
+admin. Other admins can't delete, disable or demote the owner, or change its
+password. After that, add people under **Admin → Users**.
+
+**Roles and limits**
+
+| | Owner / Admin | User |
+|---|---|---|
+| Libraries | All | Only the ones ticked for them |
+| Admin pages (status, metadata, logs, backups, users) | Yes | No |
+| Edit details, covers, matches | Yes | Only with **Can edit metadata** |
+| Download files | Yes | Unless **Can download files** is off |
+| Age rating limit | None | Optional: issues rated above the chosen level are hidden; issues with no rating are shown or hidden, as you choose |
+| Hidden folders | None | Optional: folders (and everything in them) they don't see, per library |
+
+Hidden issues, folders and libraries are left out everywhere for that user:
+the grid, search, filters, folder previews and the API. Opening one directly
+answers "not found".
+
+**Reading progress** is kept per person. The web reader saves your page as
+you read and opens where you stopped. Covers show a bar along the bottom:
+**green** when finished, **yellow** for how far you are, none when unread.
+**Mark as read / unread** is on each cover's ⋮ menu, on the Details tab, and
+in the selection bar for many at once.
+
+**Your account** (your name, top right → Account): change your password (your
+other sessions are signed out) and sign out everywhere.
+
+**How it's kept safe**
+
+- Passwords are stored only as a one-way scrypt hash in `config/glossbox.db`
+  (and so in backups); nobody, admins included, can read them back.
+- A sign-in lasts `GLOSSBOX_SESSION_DAYS` (default 30). The cookie can't be
+  read by scripts, and only a hash of it is stored, so a copy of the database
+  can't be used to sign in. Admins can sign anyone (but the owner) out
+  everywhere; a new password or disabling an account signs them out too.
+- Every change made from a page carries a per-session token, so another
+  website can't make your browser change things in Glossbox.
+- After 5 wrong passwords for one name from one address within 15 minutes,
+  that name waits 15 minutes there (30 for any names from one address).
+  Behind a reverse proxy, set `GLOSSBOX_TRUSTED_PROXIES` so this counts real
+  visitors, not the proxy.
+- Sign-ins, failed sign-ins and account changes are logged (never passwords).
+- Scripts and, later, reading apps can sign in with HTTP Basic (name and
+  password with each request), with the same slow-down.
+
+### Forgotten owner password
+
+1. Set `GLOSSBOX_RECOVERY=true` in `.env`
+   <sub>Turns on the one-time reset link.</sub>
+2. `docker compose up -d`
+   <sub>Restarts Glossbox with the setting.</sub>
+3. `docker compose logs glossbox | grep -A3 "owner recovery"`
+   <sub>The link is printed to the container console only, not the log files,
+   so other admins can't take it from the Logs page.</sub>
+4. Open `http://<host>:8080/recover/…` (the link) within 1 hour and set a new
+   password.
+   <sub>It works once. Every restart with recovery on makes a new link and
+   cancels the old one.</sub>
+5. Set `GLOSSBOX_RECOVERY=false` and `docker compose up -d` again.
+   <sub>Glossbox logs a warning while recovery is on.</sub>
+
+Another admin can reset a normal user's or admin's password on Admin → Users.
 
 ## Online metadata
 
@@ -595,7 +670,16 @@ CIFS volume for this. Uncomment it, point `/backups` at it, and set the
 `NAS_BACKUP_*` values in `.env`. It needs a read-write share, so give it a NAS
 user that can write to that share only.
 
-## Web pages and API (read-only, no login)
+## Web pages and API
+
+Every path needs signing in except `/login`, `/setup`, `/recover/…`, `/static/…`
+and `/healthz`. From a browser, sign in on `/login`; changes (POST, PUT,
+DELETE) from a browser session must send the page's token in an
+`X-CSRF-Token` header (the pages do this). Scripts can use HTTP Basic
+(`curl -u name:password …`), which needs no token. Admin pages and
+`/api/v1/users`, `/api/v1/scan`, `/api/v1/stats`, `/api/v1/metadata`, backups and
+library settings are for admins; editing needs an admin or **Can edit
+metadata**; downloads need **Can download files**.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -647,6 +731,21 @@ user that can write to that share only.
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |
+| GET/POST | `/login` | Sign in (form: `username`, `password`, `next`) |
+| POST | `/logout` | Sign out (form field `csrf`) |
+| GET/POST | `/setup` | First-time setup: create the owner (only while there are no accounts) |
+| GET/POST | `/recover/{token}` | Owner password reset, with `GLOSSBOX_RECOVERY=true` |
+| GET | `/account` | Your account (HTML) |
+| POST | `/api/v1/account/password` | Change your password: JSON `{"current": "…", "password": "…"}` |
+| POST | `/api/v1/account/signout` | Sign yourself out everywhere |
+| GET | `/admin/users`, `/admin/users/{id}` | Users list and one user's settings (HTML) |
+| POST | `/api/v1/users` | Add: JSON `{"username": "kid", "password": "…", "role": "user", "libraries": [2]}` |
+| PUT | `/api/v1/users/{id}` | Settings: JSON `{"role": "user", "disabled": false, "libraries": [2], "hidden": {"2": "Folder/One\nFolder/Two"}, "max_age_rating": "teen", "show_unrated": true, "can_download": true, "can_edit": false}`. Age levels: `everyone`, `ten`, `teen`, `mature`, `adult`, or empty for none |
+| POST | `/api/v1/users/{id}/password` | Set someone's password: JSON `{"password": "…"}` (signs them out) |
+| POST | `/api/v1/users/{id}/signout` | Sign someone out everywhere |
+| DELETE | `/api/v1/users/{id}` | Delete an account (not the owner or yourself) |
+| POST | `/api/v1/progress/{item_id}` | Reading position (the reader sends this): JSON `{"page": 12, "pages": 30}` |
+| POST | `/api/v1/items/progress` | Mark read / unread: JSON `{"ids": [1, 2], "finished": true}` |
 | GET | `/healthz` | Health check (used by the Docker `HEALTHCHECK`) |
 | GET | `/api/v1/stats` | Item counts per library, the last scan of each, and progress of each running scan (`progress` is a list) |
 | GET | `/api/v1/items?library=&errors_only=&limit=&offset=` | List indexed items |
@@ -673,10 +772,10 @@ Inside the container (`docker compose exec glossbox glossbox <command>`):
 ## Roadmap
 
 1. Repo skeleton and read-only scanner (done)
-2. **Web UI and reader** ← *this release*; next: login (admin and user roles),
-   per-user library access, saved reading position, then with it: mark as
-   read / unread (also for a selection) and a progress bar along the bottom
-   of each cover (green = finished, yellow = how far you are, none = unread)
+2. Web UI and reader (done); **logins** ← *this release*: owner, admins and
+   users, per-user libraries, hidden folders, age rating, download and edit
+   limits, reading progress. Later: single sign-on (OIDC, e.g. Authentik,
+   Pocket ID, Keycloak), and app passwords for reading apps
 3. OPDS catalogue for Panels: browse by library, title and year, covers, downloads
 4. Metadata: online lookup into the database and optional `.xml` files (done);
    next: editing by hand, and writing into the files themselves

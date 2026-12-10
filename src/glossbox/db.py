@@ -171,6 +171,56 @@ MIGRATIONS: list[str] = [
         read_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
     );
     """,
+    # v8: logins. The users tables from v1 get the owner flag, a disabled flag
+    # and per-user limits; sessions (only a hash of each token is stored),
+    # folders hidden from a user, single-use recovery links, and per-user
+    # reading progress.
+    """
+    ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN max_age_rating TEXT;
+    ALTER TABLE users ADD COLUMN show_unrated INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN can_download INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN last_login_at TEXT;
+    ALTER TABLE users ADD COLUMN password_changed_at TEXT;
+    CREATE UNIQUE INDEX users_one_owner ON users (is_owner) WHERE is_owner = 1;
+
+    CREATE TABLE sessions (
+        token_hash  TEXT PRIMARY KEY,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        csrf        TEXT NOT NULL,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        expires_at  TEXT NOT NULL,
+        last_seen   TEXT,
+        client      TEXT
+    );
+    CREATE INDEX sessions_user ON sessions (user_id);
+
+    CREATE TABLE user_hidden_folders (
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+        path        TEXT NOT NULL,
+        PRIMARY KEY (user_id, library_id, path)
+    );
+
+    CREATE TABLE recovery_links (
+        token_hash  TEXT PRIMARY KEY,
+        expires_at  TEXT NOT NULL,
+        used        INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE reading_progress (
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        page        INTEGER NOT NULL DEFAULT 0,
+        pages       INTEGER NOT NULL DEFAULT 0,
+        finished    INTEGER NOT NULL DEFAULT 0,
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (user_id, item_id)
+    );
+    CREATE INDEX reading_progress_item ON reading_progress (item_id);
+    """,
 ]
 
 

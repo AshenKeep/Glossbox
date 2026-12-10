@@ -4,6 +4,46 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- **Sign-in.** Everything needs signing in (apart from the sign-in page and
+  `/healthz`). The first visit creates the **owner** account: the main admin,
+  which other admins can't delete, disable, demote or change the password of.
+- **Admin → Users:** add people as admin or user; per user: the libraries they
+  see, hidden folders, an age-rating limit (with a choice for unrated issues),
+  no downloads, and whether they may edit metadata. Reset passwords, disable,
+  delete, sign out everywhere; last sign-in shown.
+- **Account page:** change your password, sign out everywhere.
+- **Reading progress per person:** the web reader saves your page and reopens
+  there; covers show a bar (green = finished, yellow = how far); Mark as read /
+  unread on the ⋮ menu, the Details tab and the selection bar.
+- **Forgotten owner password:** `GLOSSBOX_RECOVERY=true` + restart prints a
+  one-time reset link (1 hour) to the console only, not the log files.
+- New settings: `GLOSSBOX_SESSION_DAYS` (default 30), `GLOSSBOX_RECOVERY`
+  (default false), `GLOSSBOX_TRUSTED_PROXIES` (your reverse proxy's address,
+  so Glossbox sees real visitor addresses and HTTPS).
+- Security: passwords stored only as scrypt hashes; session cookies scripts
+  can't read, stored only as hashes; a per-session token on every change made
+  from a page; a slow-down after wrong passwords; sign-ins and account
+  changes logged (never passwords). HTTP Basic for scripts (and, later,
+  reading apps).
+
+### Changed
+- Users who aren't admins don't see the Admin menu, the Edit / Cover / Match
+  tabs (unless allowed to edit) or Download buttons (if downloads are off).
+- The database moves to schema v8 (accounts, sessions, hidden folders,
+  reading progress). Back up before upgrading if you want to be able to go
+  back to 0.2.x.
+
+### Fixed
+- The empty box next to (or under) **Filters**: the filter bar's holder for
+  active filters picked up the new Edit-tab chip style from 0.2.7. It now has
+  its own style and only shows when a filter is set.
+- The Genre, Character, Writer and Artist filter boxes (and other plain text
+  and password boxes) had the browser's default look instead of matching the
+  dropdowns.
+
 ## [0.2.7] - 2026-12-09
 
 ### Added

@@ -36,6 +36,7 @@ from glossbox import (
     __version__,
     art,
     artpages,
+    auth,
     backup,
     backuppages,
     browse,
@@ -48,6 +49,7 @@ from glossbox import (
     selection,
     statuspage,
     ui,
+    userpages,
 )
 from glossbox.backup import BackupRunner
 from glossbox.config import Settings
@@ -257,6 +259,8 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
     app.state.backups = backups
     app.state.metadata = metadata
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+    # Every request: signed in? allowed? (see userpages.py)
+    userpages.install(app, settings)
 
     def query(sql: str, params: tuple = ()) -> list[dict]:
         c = db.connect(settings.db_path)
@@ -312,28 +316,40 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         return f"{badge}Last backup {age} ago. <a href='/backups'>Backups</a>"
 
     def nav_libraries() -> list[dict]:
-        return query(
-            """
+        """The libraries the signed-in user may open, with their issue counts."""
+        allowed, params = auth.access_sql("i")
+        rows = query(
+            f"""
             SELECT l.id, l.name, l.kind, COUNT(i.id) AS items
-            FROM libraries l LEFT JOIN items i ON i.library_id = l.id
+            FROM libraries l LEFT JOIN items i ON i.library_id = l.id{allowed}
             GROUP BY l.id ORDER BY l.name
-            """
+            """,  # noqa: S608 - fixed SQL with ? marks
+            tuple(params),
         )
+        user = auth.current()
+        return [r for r in rows if user is None or user.sees_library(r["id"])]
 
     def wrap(title: str, body: str, **kw) -> HTMLResponse:
         return HTMLResponse(layout.page(title, body, libraries=nav_libraries(), **kw))
 
     def get_library(library_id: int) -> dict:
         rows = query("SELECT * FROM libraries WHERE id = ?", (library_id,))
-        if not rows:
+        user = auth.current()
+        if not rows or (user is not None and not user.sees_library(library_id)):
             raise HTTPException(status_code=404, detail="no such library")
         return rows[0]
 
     def get_item(item_id: int) -> dict:
+        """One issue, if the signed-in user may see it (404 otherwise, so a
+        hidden issue looks the same as a missing one)."""
         rows = query("SELECT * FROM items WHERE id = ?", (item_id,))
-        if not rows:
+        user = auth.current()
+        if not rows or (user is not None and not user.sees_item(rows[0])):
             raise HTTPException(status_code=404, detail="no such item")
         return rows[0]
+
+    # Sign in, setup, recovery, Account, Admin → Users, reading progress.
+    userpages.register(app, settings, wrap, get_item)
 
     def item_path(item: dict) -> Path:
         lib = get_library(item["library_id"])
@@ -433,10 +449,17 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         )
 
     @app.get("/", include_in_schema=False)
-    def index(request: Request) -> RedirectResponse:
+    def index(request: Request) -> Response:
         libs = nav_libraries()
         if not libs:
-            return RedirectResponse("/admin", status_code=302)
+            user = auth.current()
+            if user is None or user.is_admin:
+                return RedirectResponse("/admin", status_code=302)
+            return wrap(
+                "No libraries",
+                "<h1>No libraries yet</h1><p>Your account hasn't been given any libraries. "
+                "Ask an admin to add some under Admin → Users.</p>",
+            )
         wanted = request.cookies.get(LIB_COOKIE, "")
         ids = {str(int(lib["id"])) for lib in libs}
         target = wanted if wanted in ids else str(int(libs[0]["id"]))
@@ -523,9 +546,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
                 return pic if pic.is_file() else None
             if mode == "issue" and choice and choice.get("item_id"):
                 row = conn.execute(
-                    "SELECT id, cover_file FROM items WHERE id = ?", (int(choice["item_id"]),)
+                    "SELECT * FROM items WHERE id = ?", (int(choice["item_id"]),)
                 ).fetchone()
-                return cover_path(row["id"], row["cover_file"]) if row else None
+                user = auth.current()
+                if row and (user is None or user.sees_item(dict(row))):
+                    return cover_path(row["id"], row["cover_file"])
+                mode = "latest"  # that issue is hidden from this user
             rows = art.folder_items(conn, lib["id"], rel_dir)
             if not rows:
                 return None
@@ -554,6 +580,9 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         """A folder's preview picture, as chosen (or a preview of one choice)."""
         lib = get_library(library_id)
         rel_dir = path.strip("/")
+        user = auth.current()
+        if user is not None and not user.sees_folder(library_id, rel_dir):
+            raise HTTPException(status_code=404, detail="no picture for this folder")
         c = db.connect(settings.db_path)
         try:
             choice = art.get_folder_choice(c, library_id, rel_dir)
@@ -697,11 +726,12 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         c = db.connect(settings.db_path)
         try:
             marks = ",".join("?" * len(wanted))
+            allowed, params = auth.access_sql()  # only issues this user may see
             found = {
                 r["id"]
                 for r in c.execute(
-                    f"SELECT id FROM items WHERE id IN ({marks})",  # noqa: S608 - placeholders only
-                    wanted,
+                    f"SELECT id FROM items WHERE id IN ({marks}){allowed}",  # noqa: S608 - ? marks only
+                    [*wanted, *params],
                 )
             }
         finally:
@@ -1269,7 +1299,21 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         safe_back = back if back and back.startswith("/") and not back.startswith("//") else None
         if safe_back and ("\\" in safe_back or "\n" in safe_back or "\r" in safe_back):
             safe_back = None
-        return HTMLResponse(reader.render(item, count, safe_back or f"/item/{int(item['id'])}"))
+        user = auth.current()
+        start = 1
+        if user is not None:
+            done = user.progress(item_id)
+            if done and not done[2]:
+                start = done[0]  # where they stopped (a finished issue opens at the start)
+        return HTMLResponse(
+            reader.render(
+                item,
+                count,
+                safe_back or f"/item/{int(item['id'])}",
+                start=start,
+                csrf=user.csrf if user else "",
+            )
+        )
 
     @app.get("/api/v1/items/{item_id}/pages")
     def item_pages(item_id: int) -> dict:
@@ -1498,6 +1542,10 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             params.append(library)
         if errors_only:
             where.append("i.error IS NOT NULL")
+        allowed, allowed_params = auth.access_sql("i")
+        if allowed:
+            where.append(allowed.removeprefix(" AND "))
+            params = [*params, *allowed_params]
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         rows = query(
             f"""
@@ -1516,6 +1564,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
 
     @app.get("/api/v1/items/{item_id}/cover")
     def cover(item_id: int) -> FileResponse:
+        get_item(item_id)  # 404 unless the signed-in user may see it
         override = art.item_override(settings.art_dir, item_id)
         if override.is_file():
             return FileResponse(

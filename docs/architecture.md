@@ -26,6 +26,8 @@
 | `src/glossbox/db.py` | Database schema, migrations, library sync |
 | `src/glossbox/scanner.py` | Walks libraries, decides what changed, updates the index |
 | `src/glossbox/pathhints.py` | Works out title, year and issue from the folder layout |
+| `src/glossbox/auth.py` | Passwords (scrypt), sessions, the signed-in user (`current()`), what each user may see (`access_sql`, `User.sees_item`), the sign-in slow-down, owner recovery |
+| `src/glossbox/userpages.py` | The middleware that checks every request, and the sign-in, setup, recovery, Account and Admin → Users pages and APIs, reading progress |
 | `src/glossbox/selection.py` | Actions on several issues: the Edit together form and merge rules, the streamed zip download |
 | `src/glossbox/formats/` | One reader per file type (pdf, archive, epub) |
 | `src/glossbox/covers.py` | Saves and deletes cover thumbnails |
@@ -371,3 +373,44 @@ neither the disk nor memory holds the whole zip.
 
 The Edit tab's list inputs carry `data-chips`; `app.js` hides the real input
 and draws chips that keep it filled as "a, b, c", so saving is unchanged.
+
+## Logins and access
+
+`userpages.install()` adds one HTTP middleware. For every request outside
+`PUBLIC` (`/login`, `/setup`, `/recover/…`, `/static/…`, `/healthz`,
+`/favicon.ico`) it resolves the user from the session cookie (the database
+keeps `sha256(token)` in `sessions`) or HTTP Basic, then:
+
+1. no user: HTML GETs are sent to `/setup` (no accounts yet) or `/login?next=`;
+   anything else gets 503 / 401 JSON;
+2. a browser session changing something (POST/PUT/PATCH/DELETE) must send the
+   session's `csrf` value as `X-CSRF-Token` (`app.js` wraps `fetch` to add it
+   from `<meta name=csrf-token>`; the reader gets it in its config; `/logout`
+   checks a form field instead);
+3. `_RULES` (path + method → `admin`, `edit` or `download`) decides what the
+   role and limits allow;
+4. the user is put in `auth.CURRENT` (a context variable) for the request.
+
+Which issues a user sees is decided in one place, `auth.User`: `access_sql()`
+gives the `AND …` clause (allowed libraries, hidden folder prefixes, age-rating
+rank via a `CASE` over `items.age_rating`) that `browse.filter_sql`,
+`filter_options`, `nav_libraries`, `/api/v1/items` and `art.folder_items` add;
+`sees_item()` / `sees_library()` / `sees_folder()` guard `get_item`,
+`get_library` and the folder picture route, which answer 404 for hidden things.
+Admins (and code running outside a request, such as the scanner and matcher)
+get no restriction. Layout, tabs and tiles read `auth.current()` to leave out
+what the user can't use.
+
+Tests run as the owner by default (`conftest._signed_in_as_owner` stubs
+`userpages.resolve`); tests marked `real_auth` (tests/test_v030.py) use real
+sign-in.
+
+Reading progress is `reading_progress (user_id, item_id, page, pages,
+finished)`; the reader posts the furthest page shown (debounced) and opens at
+the saved page unless finished; `User.progress()` loads a user's rows once per
+request for the tile bars.
+
+Owner recovery: `GLOSSBOX_RECOVERY=true` makes `cli serve` call
+`auth.announce_recovery()`, which stores a hashed single-use token (1 hour) in
+`recovery_links` and prints the link with `print()` to stderr, so it reaches
+`docker compose logs` but not the log files that admins can read on /logs.

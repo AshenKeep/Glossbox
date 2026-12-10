@@ -32,6 +32,7 @@ from collections import Counter
 from collections.abc import Callable
 from urllib.parse import urlencode
 
+from glossbox import auth
 from glossbox.formats.base import natural_key
 from glossbox.layout import e
 
@@ -303,7 +304,9 @@ def filter_sql(filters: dict[str, str]) -> tuple[str, list]:
                 "AND m.field = ? AND m.value = ? COLLATE NOCASE)"
             )
             params.extend([name, value])
-    return ("".join(f" AND ({p})" for p in parts), params)
+    # Only what the signed-in user may see (libraries, hidden folders, age).
+    allowed, allowed_params = auth.access_sql()
+    return ("".join(f" AND ({p})" for p in parts) + allowed, params + allowed_params)
 
 
 def filter_options(conn: sqlite3.Connection, lib_id: int, names: list[str]) -> dict[str, list]:
@@ -312,26 +315,28 @@ def filter_options(conn: sqlite3.Connection, lib_id: int, names: list[str]) -> d
     A filter with no values (say, Character in a magazine library) is left out.
     """
     out: dict[str, list] = {}
+    allowed, ap = auth.access_sql()
+    allowed_i, ap_i = auth.access_sql("i")
     for name in names:
         if name == "publisher":
             rows = conn.execute(
-                "SELECT publisher, COUNT(*) FROM items WHERE library_id = ? "
-                "AND COALESCE(publisher, '') <> '' GROUP BY publisher COLLATE NOCASE "
+                "SELECT publisher, COUNT(*) FROM items WHERE library_id = ? "  # noqa: S608
+                f"AND COALESCE(publisher, '') <> ''{allowed} GROUP BY publisher COLLATE NOCASE "
                 "ORDER BY publisher COLLATE NOCASE",
-                (lib_id,),
+                (lib_id, *ap),
             ).fetchall()
         elif name == "year":
             rows = conn.execute(
-                "SELECT year, COUNT(*) FROM items WHERE library_id = ? AND year IS NOT NULL "
-                "GROUP BY year ORDER BY year DESC",
-                (lib_id,),
+                "SELECT year, COUNT(*) FROM items WHERE library_id = ? AND year IS NOT NULL"  # noqa: S608
+                f"{allowed} GROUP BY year ORDER BY year DESC",
+                (lib_id, *ap),
             ).fetchall()
         elif name == "status":
             counts = conn.execute(
-                "SELECT SUM(error IS NULL AND warning IS NULL), "
+                "SELECT SUM(error IS NULL AND warning IS NULL), "  # noqa: S608 - ? marks only
                 "SUM(error IS NULL AND warning IS NOT NULL), SUM(error IS NOT NULL) "
-                "FROM items WHERE library_id = ?",
-                (lib_id,),
+                f"FROM items WHERE library_id = ?{allowed}",
+                (lib_id, *ap),
             ).fetchone()
             rows = [(k, n) for k, n in zip(STATUS, counts, strict=True) if n]
         else:
@@ -339,9 +344,10 @@ def filter_options(conn: sqlite3.Connection, lib_id: int, names: list[str]) -> d
             marks = ", ".join("?" for _ in fields)
             rows = conn.execute(
                 "SELECT m.value, COUNT(DISTINCT m.item_id) FROM item_meta m "  # noqa: S608 - only ? marks
-                f"JOIN items i ON i.id = m.item_id WHERE i.library_id = ? AND m.field IN ({marks}) "
-                "GROUP BY m.value COLLATE NOCASE ORDER BY m.value COLLATE NOCASE LIMIT 5000",
-                (lib_id, *fields),
+                f"JOIN items i ON i.id = m.item_id WHERE i.library_id = ? AND m.field IN ({marks})"
+                f"{allowed_i} GROUP BY m.value COLLATE NOCASE ORDER BY m.value COLLATE NOCASE "
+                "LIMIT 5000",
+                (lib_id, *fields, *ap_i),
             ).fetchall()
         if rows and (name != "status" or len(rows) > 1):
             out[name] = [(str(v), n) for v, n in rows]
@@ -455,10 +461,21 @@ _TILE_ICONS = {
 def _item_tile(row: dict, label: str, sub: str = "", kind: str = "comic") -> str:
     """One issue. The cover opens the details pop-up; on hover it shows a
     select circle (top left), edit (top right), read (middle), the file type
-    (bottom left) and a ⋮ menu (bottom right). A reading-progress bar along
-    the bottom will come with logins."""
+    (bottom left) and a ⋮ menu (bottom right). A bar along the bottom shows
+    the signed-in user's reading progress."""
     item_id = int(row["id"])
     number = tile_number(row, kind)
+    user = auth.current()
+    may_edit = user is None or user.may_edit
+    # Reading progress along the bottom: green = finished, yellow = how far.
+    progress, state = "", ""
+    done = user.progress(item_id) if user is not None else None
+    if done and done[2]:
+        progress, state = "<span class='t-progress done'></span>", "finished"
+    elif done and done[1]:
+        pct = max(3, min(97, round(100 * done[0] / done[1])))
+        progress = f"<span class=t-progress style='width:{pct}%'></span>"
+        state = "reading"
     can_read = not row.get("error") and (row.get("page_count") or 0) > 0
     fmt = str(row.get("format") or "").lower()
     read = (
@@ -468,7 +485,7 @@ def _item_tile(row: dict, label: str, sub: str = "", kind: str = "comic") -> str
         else ""
     )
     return (
-        f"<div class=tile data-id='{item_id}' data-format='{e(fmt)}'>"
+        f"<div class=tile data-id='{item_id}' data-format='{e(fmt)}' data-read='{state}'>"
         f"<div class=cover>"
         f"<a class=cover-link href='/item/{item_id}' data-item='{item_id}' "
         f"title='{e(row['rel_path'])}' aria-label='{e(label)}'>"
@@ -476,8 +493,13 @@ def _item_tile(row: dict, label: str, sub: str = "", kind: str = "comic") -> str
         f"{f'<span class=t-num>{e(number)}</span>' if number else ''}{_badge(row)}"
         f"<button type=button class=t-sel data-select='{item_id}' title='Select' "
         f"aria-label='Select {e(label)}' aria-pressed=false></button>"
-        f"<button type=button class=t-edit data-open-tab=edit data-id='{item_id}' title='Edit' "
-        f"aria-label='Edit {e(label)}'>{_TILE_ICONS['edit']}</button>"
+        + (
+            f"<button type=button class=t-edit data-open-tab=edit data-id='{item_id}' title='Edit' "
+            f"aria-label='Edit {e(label)}'>{_TILE_ICONS['edit']}</button>"
+            if may_edit
+            else ""
+        )
+        + f"{progress}"
         f"{read}"
         f"{f'<span class=t-fmt>{e(fmt)}</span>' if fmt else ''}"
         f"<button type=button class=t-more data-more='{item_id}' data-can-read='{int(can_read)}' "
@@ -747,7 +769,7 @@ class Page:
             else:
                 listing = "".join(f"<option value='{e(v)}'>" for v, _n in values)
                 control = (
-                    f"<input name='f_{name}' id='f_{name}' list='l_{name}' value='{e(current)}' "
+                    f"<input type=text name='f_{name}' id='f_{name}' list='l_{name}' value='{e(current)}' "
                     f"placeholder='Any' autocomplete=off><datalist id='l_{name}'>{listing}</datalist>"
                 )
             fields.append(
@@ -773,7 +795,8 @@ class Page:
                 "<div class=filter-actions><button class='btn primary' type=submit>Apply</button></div>"
                 "</form></details>"
             )
-        return f"<div class=filter-bar>{form}<div class=chips>{chips}</div></div>"
+        chip_row = f"<div class=chips>{chips}</div>" if chips else ""
+        return f"<div class=filter-bar>{form}{chip_row}</div>"
 
     # -- page
 

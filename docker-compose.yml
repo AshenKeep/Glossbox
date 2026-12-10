@@ -22,7 +22,7 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.2.7
+    image: ghcr.io/ashenkeep/glossbox:0.3.0
     container_name: glossbox
     restart: unless-stopped
     # Memory and CPU caps, set in .env. 1 GB of memory is the minimum; 2 GB
@@ -44,6 +44,10 @@ services:
       GLOSSBOX_BACKUP_KEEP: ${GLOSSBOX_BACKUP_KEEP:-7}
       GLOSSBOX_BACKUP_INCLUDE_COVERS: ${GLOSSBOX_BACKUP_INCLUDE_COVERS:-false}
       GLOSSBOX_PAGE_CACHE_MB: ${GLOSSBOX_PAGE_CACHE_MB:-1024}
+      # Sign-in (accounts are made on the first visit, not here)
+      GLOSSBOX_SESSION_DAYS: ${GLOSSBOX_SESSION_DAYS:-30}
+      GLOSSBOX_RECOVERY: ${GLOSSBOX_RECOVERY:-false}
+      GLOSSBOX_TRUSTED_PROXIES: ${GLOSSBOX_TRUSTED_PROXIES:-}
       # Online metadata. Logins and keys come from .env; each is passed one by
       # one, so the rest of .env (such as the NAS password) stays out of the
       # container.

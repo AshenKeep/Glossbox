@@ -8,7 +8,9 @@ from glossbox import __version__
 from glossbox.layout import HEAD_ICONS, e
 
 
-def render(item: dict, page_count: int, back_url: str) -> str:
+def render(item: dict, page_count: int, back_url: str, *, start: int = 1, csrf: str = "") -> str:
+    """start: the page to open at (where the user stopped). csrf: the
+    session's token, sent with progress updates."""
     title = item.get("title") or item["rel_path"].rsplit("/", 1)[-1]
     config = {
         "id": int(item["id"]),
@@ -16,6 +18,8 @@ def render(item: dict, page_count: int, back_url: str) -> str:
         "pages": page_count,
         "back": back_url,
         "kind": item.get("format"),
+        "start": max(1, min(int(start), page_count)),
+        "csrf": csrf,
     }
     return f"""<!doctype html>
 <html lang=en data-theme=dark>

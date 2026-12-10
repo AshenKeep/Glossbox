@@ -39,7 +39,19 @@ def cmd_serve(settings: Settings, _args: argparse.Namespace) -> int:
 
         if ocr_engine() is None:
             logging.getLogger("glossbox").warning(missing_text())
-    app = create_app(settings)
+    app = create_app(settings)  # also brings the database up to date
+    from glossbox import auth, db
+
+    conn = db.connect(settings.db_path)
+    try:
+        if not auth.any_users(conn):
+            logging.getLogger("glossbox").warning(
+                "No accounts yet: open Glossbox in a browser to create the owner account"
+            )
+    finally:
+        conn.close()
+    if settings.recovery:
+        auth.announce_recovery(settings.db_path)
     # log_config=None: uvicorn uses our logging setup (readable format, log file,
     # no health-check noise) instead of configuring its own.
     uvicorn.run(
@@ -48,6 +60,10 @@ def cmd_serve(settings: Settings, _args: argparse.Namespace) -> int:
         port=settings.port,
         log_level=settings.log_level,
         log_config=None,
+        # X-Forwarded-For / -Proto are only believed from these addresses, so
+        # behind a reverse proxy Glossbox sees the real client and https.
+        proxy_headers=True,
+        forwarded_allow_ips=settings.trusted_proxies or "127.0.0.1",
     )
     return 0
 

@@ -192,12 +192,18 @@ def folder_items(conn: sqlite3.Connection, library_id: int, rel_dir: str) -> lis
         if prefix
         else "%"
     )
+    from glossbox.auth import access_sql
+
+    # Only issues the signed-in user may see (a different user can get a
+    # different collage; the cache is keyed by the covers in it).
+    allowed, params = access_sql()
     return conn.execute(
-        "SELECT id, rel_path, cover_file, year, month, release_date FROM items "
-        "WHERE library_id = ? AND rel_path LIKE ? ESCAPE '\\' AND cover_file IS NOT NULL "
+        "SELECT id, rel_path, cover_file, year, month, release_date FROM items "  # noqa: S608
+        "WHERE library_id = ? AND rel_path LIKE ? ESCAPE '\\' AND cover_file IS NOT NULL"
+        f"{allowed} "
         "ORDER BY COALESCE(year, 0) DESC, COALESCE(month, 0) DESC, "
         "COALESCE(release_date, '') DESC, rel_path DESC",
-        (library_id, like),
+        (library_id, like, *params),
     ).fetchall()
 
 

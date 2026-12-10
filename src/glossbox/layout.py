@@ -1,15 +1,16 @@
-"""Shared page layout: top bar with the library switcher, search and Admin menu.
+"""Shared page layout: top bar with the library switcher, search, the Admin
+menu (admins only) and the signed-in user's menu.
 
 The library you are browsing is chosen from a dropdown in
 the top bar; everything below it shows that library only. Admin pages (status,
-logs, backups) sit under the Admin menu.
+logs, backups, users) sit under the Admin menu.
 """
 
 from __future__ import annotations
 
 from html import escape
 
-from glossbox import __version__
+from glossbox import __version__, auth
 
 # The Glossbox mark: two page outlines fanned behind a front page whose outline
 # is a "G". Inline so its greys and paper colour follow the light/dark theme.
@@ -33,6 +34,9 @@ HEAD_ICONS = (
 )
 
 ICONS = {
+    "user": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
     "search": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/>'
     '<path d="m20 20-3.5-3.5"/></svg>',
@@ -92,11 +96,42 @@ def _library_menu(libraries: list[dict], current: dict | None) -> str:
     )
 
 
+def _user_menu() -> str:
+    user = auth.current()
+    if user is None or user.via == "test":
+        return ""
+    role = "Owner" if user.is_owner else ("Admin" if user.is_admin else "User")
+    return (
+        "<details class='dropdown right' id=usermenu>"
+        f"<summary>{ICONS['user']}<span class=hide-sm>{e(user.username)}</span>{ICONS['chevron']}</summary>"
+        f"<div class=menu><span class='menu-note muted'>{e(user.username)} · {role}</span>"
+        "<a href='/account'>Account</a>"
+        "<form method=post action='/logout' class=menu-form>"
+        f"<input type=hidden name=csrf value='{e(user.csrf)}'>"
+        "<button type=submit>Sign out</button></form></div></details>"
+    )
+
+
+def _caps() -> str:
+    """What the signed-in user may do, for app.js (which hides the rest)."""
+    user = auth.current()
+    if user is None:
+        return ""
+    return (
+        f" data-can-edit='{int(user.may_edit)}' data-can-download='{int(user.may_download)}'"
+        f" data-signed-in='{int(user.via != 'test')}'"
+    )
+
+
 def _admin_menu(active: str | None) -> str:
+    user = auth.current()
+    if user is not None and not user.is_admin:
+        return ""
     links = [
         ("/admin", "Status"),
         ("/admin/libraries", "Libraries"),
         ("/admin/metadata", "Metadata"),
+        ("/admin/users", "Users"),
         ("/logs", "Logs"),
         ("/backups", "Backups"),
     ]
@@ -137,8 +172,9 @@ def page(
 {_THEME_BOOT}
 <link rel=stylesheet href="/static/app.css?v={e(__version__)}">
 {HEAD_ICONS}
+{_csrf_meta()}
 </head>
-<body>
+<body{_caps()}>
 <header class=topbar>
   <a class=brand href="/" aria-label="Glossbox home">{LOGO_MARK}<span class=wordmark><span>Gloss</span><b>box</b></span><small>v{e(__version__)}</small></a>
   {_library_menu(libraries, current_library)}
@@ -146,11 +182,41 @@ def page(
   <span class=grow></span>
   <button class=icon-btn id=theme title="Light / dark theme" aria-label="Toggle theme">{ICONS["theme"]}</button>
   {_admin_menu(active)}
+  {_user_menu()}
 </header>
 <main class=page>
 {body}
 </main>
 {_THEME_TOGGLE}
 <script src="/static/app.js?v={e(__version__)}" defer></script>
+</body>
+</html>"""
+
+
+def _csrf_meta() -> str:
+    user = auth.current()
+    if user is None or not user.csrf:
+        return ""
+    return f"<meta name=csrf-token content='{e(user.csrf)}'>"
+
+
+def bare(title: str, body: str) -> str:
+    """A page without the top bar: sign in, first-time setup, recovery."""
+    return f"""<!doctype html>
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<meta name=robots content=noindex>
+<title>{e(title)} · Glossbox</title>
+{_THEME_BOOT}
+<link rel=stylesheet href="/static/app.css?v={e(__version__)}">
+{HEAD_ICONS}
+</head>
+<body class=bare>
+<main class=auth-page>
+  <div class=auth-brand>{LOGO_MARK}<span class=wordmark><span>Gloss</span><b>box</b></span></div>
+  {body}
+</main>
 </body>
 </html>"""

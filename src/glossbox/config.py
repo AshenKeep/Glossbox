@@ -118,6 +118,10 @@ class Settings:
     gcd_username: str = field(default="", repr=False)
     gcd_password: str = field(default="", repr=False)
     google_books_api_key: str = field(default="", repr=False)
+    # Logins
+    session_days: int = 30
+    recovery: bool = False
+    trusted_proxies: str = ""
 
     @property
     def db_path(self) -> Path:
@@ -180,4 +184,7 @@ class Settings:
             gcd_username=os.environ.get("GLOSSBOX_GCD_USERNAME", "").strip(),
             gcd_password=os.environ.get("GLOSSBOX_GCD_PASSWORD", ""),
             google_books_api_key=os.environ.get("GLOSSBOX_GOOGLE_BOOKS_API_KEY", "").strip(),
+            session_days=_int("GLOSSBOX_SESSION_DAYS", 30, minimum=1),
+            recovery=_bool("GLOSSBOX_RECOVERY", False),
+            trusted_proxies=os.environ.get("GLOSSBOX_TRUSTED_PROXIES", "").strip(),
         )

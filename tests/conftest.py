@@ -144,3 +144,16 @@ def _no_cover_downloads(monkeypatch):
     from glossbox.metadata import covers
 
     monkeypatch.setattr(covers, "remote_hash", lambda url: None)
+
+
+@pytest.fixture(autouse=True)
+def _signed_in_as_owner(request, monkeypatch):
+    """Most tests are about something other than logins: they run as if the
+    owner were signed in (no cookie, no anti-forgery token needed). Tests
+    marked `real_auth` go through the real sign-in instead."""
+    if request.node.get_closest_marker("real_auth"):
+        return
+    from glossbox import auth, userpages
+
+    owner = auth.User(id=0, username="owner", role="admin", is_owner=True, via="test")
+    monkeypatch.setattr(userpages, "resolve", lambda req, settings: (owner, True))
