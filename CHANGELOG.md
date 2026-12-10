@@ -4,6 +4,17 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2026-12-10
+
+### Fixed
+- **Home shelf covers were far too big** with real cover pictures: a cover
+  stretched to its picture's size. Shelf covers now have a fixed width that
+  follows the window (about 165 px on a wide screen, down to about 105 px on
+  a phone), and long names on shelves are cut off with "…".
+- **The top bar was wider than a phone screen** since the account menu was
+  added in 0.3.0. On phones the logo shows without the word "Glossbox" and
+  the search box shrinks, so everything fits.
+
 ## [0.3.1] - 2026-12-10
 
 ### Added

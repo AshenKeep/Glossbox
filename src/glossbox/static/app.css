@@ -295,6 +295,12 @@ pre.log .e { color: var(--danger); font-weight: 600; }
   .topbar { padding: 0 .75rem; gap: .5rem; }
   .brand small, .hide-sm { display: none; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .8rem; }
+  /* Phones: logo without the word, and the search box shrinks, so the
+     library, Admin and account menus fit on one line. */
+  .brand .wordmark { display: none; }
+  .search { min-width: 0; flex: 1 1 4rem; }
+  .topbar .grow { display: none; }
+  .topbar .dropdown summary { padding-left: .5rem; padding-right: .5rem; }
 }
 
 /* ---- browse tabs (Folders / Titles / Series folders / All issues) ---- */
@@ -613,13 +619,20 @@ body.bare { min-height: 100vh; display: grid; place-items: center; }
 .shelf-arrow[hidden] { display: none; }
 .grid.shelf-row { display: flex; grid-template-columns: none; overflow-x: auto; overflow-y: hidden;
   scroll-snap-type: x proximity; scrollbar-width: thin; padding-bottom: .4rem; }
-.grid.shelf-row > .tile { flex: 0 0 var(--tile-w, 150px); scroll-snap-align: start; }
-.grid.shelf-row.wide-row > .tile { flex-basis: calc(var(--tile-w, 150px) * 2 + 1rem); }
+/* Shelf covers follow the window size (about 8 across on a wide screen,
+   smaller on phones). Fixed widths, so a big cover picture can't stretch them. */
+:root { --tile-w: clamp(105px, 9.5vw, 165px); }
+.grid.shelf-row > .tile { flex: 0 0 var(--tile-w); width: var(--tile-w); min-width: 0;
+  max-width: var(--tile-w); scroll-snap-align: start; }
+.grid.shelf-row.wide-row > .tile { flex-basis: calc(var(--tile-w) * 2 + 1rem);
+  width: calc(var(--tile-w) * 2 + 1rem); max-width: calc(var(--tile-w) * 2 + 1rem); }
+.grid.shelf-row .tile .name, .grid.shelf-row .tile .sub { overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 .grid:not(.shelf-row) > .tile.wide { grid-column: span 2; }
-.tile.wide .cover { aspect-ratio: auto; height: calc(var(--tile-w, 150px) * 1.5); overflow: hidden; }
-@media (max-width: 640px) { :root { --tile-w: 110px; } }
+.tile.wide .cover { aspect-ratio: auto; height: calc(var(--tile-w) * 1.5); overflow: hidden; }
 .tile.wide .cover .backdrop { position: absolute; inset: -20px; background-size: cover;
   background-position: center; filter: blur(18px) brightness(.7); }
 .tile.wide .cover .front { position: relative; display: block; height: 100%; aspect-ratio: 2 / 3;
   margin: 0 auto; box-shadow: 0 0 16px rgba(0, 0, 0, .5); }
 .tile.wide .cover .front img, .tile.wide .cover .front > * { width: 100%; height: 100%; object-fit: cover; }
+.grid.shelf-row .tile img { min-width: 0; max-width: 100%; }
