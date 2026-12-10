@@ -432,3 +432,15 @@ else release date) and picks the first unfinished issue after the furthest
 finished one, skipping it if it is already started. Rows are
 `.grid.shelf-row` (a flex row that scrolls sideways; still `.grid`, so the
 pop-up's ‹ › keep working); `?view=home&shelf=<key>` shows a whole shelf.
+
+## Documentation
+
+User documentation is the GitHub wiki, kept in `wiki/` (one Markdown file per
+page; `Home.md`, `_Sidebar.md` and `_Footer.md` are the wiki's front page,
+sidebar and footer; links between pages are written as `[text](Page-Name)`).
+`.github/workflows/wiki.yml` mirrors the folder into `<repo>.wiki.git` on
+pushes to `main` that touch it (rsync with `--delete`, using `GITHUB_TOKEN`
+with `contents: write`). `tests/test_docs.py` checks the links between pages,
+the README's links into the wiki, the sidebar, and that every `GLOSSBOX_*`
+setting read by `config.py` or `docker-compose.yml` is on the Configuration
+page and in `.env.example`.

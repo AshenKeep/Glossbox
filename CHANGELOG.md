@@ -4,6 +4,22 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Documentation moved to the [wiki](https://github.com/AshenKeep/glossbox/wiki).**
+  The README is now a short overview with a quick start and links. The pages
+  live in `wiki/` in the repository, and `.github/workflows/wiki.yml` copies
+  them to the GitHub wiki on every push to `main` that changes them, so the
+  wiki always matches the code. A new test checks that every setting is on
+  the wiki's Configuration page and in `.env.example`, and that the wiki's
+  links work.
+
+### Fixed
+- `GLOSSBOX_HOST_PORT` (the port on your server) is now documented.
+- Stale documentation: the reader page said reading position wasn't saved
+  (it is, since 0.3.0), and the roadmap still listed editing by hand as to do.
+
 ## [0.3.2] - 2026-12-10
 
 ### Fixed

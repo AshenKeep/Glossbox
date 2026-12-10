@@ -1,0 +1,63 @@
+# Publish the wiki/ folder to the repository's GitHub wiki.
+#
+# The pages are kept in the repository (wiki/), so they are reviewed and
+# versioned with the code. On every push to main that changes them, this copies
+# them to the wiki's own git repository (<repo>.wiki.git). Pages edited on the
+# wiki website are overwritten; pages deleted from wiki/ are deleted there too.
+#
+# One-time setup: the wiki repository only exists once it has a page, so
+# create any first page by hand on the repository's Wiki tab (it is replaced
+# on the first run). Wikis must be switched on (Settings -> Features -> Wikis).
+#
+# Uses the built-in GITHUB_TOKEN: contents: write lets it push to this
+# repository's wiki. No extra secrets.
+
+name: wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wiki/**"
+      - ".github/workflows/wiki.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: wiki
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # push to <repo>.wiki.git
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          path: repo
+
+      - name: Check out the wiki
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+
+      - name: Copy the pages
+        run: rsync -a --delete --exclude .git repo/wiki/ wiki/
+
+      - name: Commit and push if anything changed
+        working-directory: wiki
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is already up to date."
+            exit 0
+          fi
+          git commit -m "Update from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          git push

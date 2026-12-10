@@ -14,7 +14,7 @@
 # The library folders come straight from the NAS using Docker's own CIFS
 # (SMB) volumes, so nothing needs mounting on the host. They are mounted
 # read-only ("ro"). Only if you switch on ".xml files next to matched files"
-# (Admin → Metadata) does a library need to be read-write; the README section
+# (Admin → Metadata) does a library need to be read-write; the wiki page
 # "Online metadata" shows the two changes and how to recreate the volume.
 #
 # Copy .env.example to .env, fill it in, then:
