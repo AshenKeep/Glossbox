@@ -3,22 +3,25 @@
 1. Text inside the PDF: digital magazines usually have real text on the cover
    and first pages ("MAY 2012", "Issue 145"). Read directly, fast.
 2. OCR, only when the file has no text (a scan): the first page is rendered
-   and read with ocrs (open source, written in Rust), if it and its two model
-   files are installed (the image has them) and GLOSSBOX_METADATA_OCR is on.
-   Nothing is downloaded at run time: the models are always given as files.
-   Stylised covers don't always read cleanly, so what OCR finds is a hint
-   for the search, never saved as the issue's date.
+   and read with RapidOCR (PaddleOCR's PP-OCR models on onnxruntime, see
+   ocrworker.py), in a separate short-lived process, when it is installed (the
+   image has it) and GLOSSBOX_METADATA_OCR is on. Nothing is downloaded at run
+   time: the models come inside the package. Stylised covers don't always read
+   cleanly, so what OCR finds is a hint for the search, never saved as the
+   issue's date.
 
-Results are kept in the item_text table, so each file is read once.
+Results are kept in the item_text table, so each file is read once. When OCR
+was wanted but couldn't run (not installed, failed, killed), nothing is kept,
+so the file is read again next time instead of being stuck as "no text".
 """
 
 from __future__ import annotations
 
 import logging
 import re
-import shutil
 import sqlite3
-import subprocess  # noqa: S404 - runs the ocrs program with fixed arguments
+import subprocess  # noqa: S404 - runs Python's own OCR worker with fixed arguments
+import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -26,6 +29,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 
 from glossbox.formats.pdf import PDFIUM_LOCK, render_pdf_page
+from glossbox.metadata import ocrworker
 from glossbox.pathhints import _DATE, month_year
 
 log = logging.getLogger("glossbox.metadata")
@@ -33,23 +37,18 @@ log = logging.getLogger("glossbox.metadata")
 PAGES = 2  # cover and the page after it (contents pages often carry the date)
 MIN_TEXT = 20  # fewer characters than this: treat the page as having no text
 OCR_WIDTH = 1600
-OCR_TIMEOUT = 90
-# Where the image puts the ocrs models (see the Dockerfile).
-MODEL_DIR = Path("/opt/ocrs")
-DETECT_MODEL = "text-detection.onnx"
-RECOGNISE_MODEL = "text-recognition.onnx"
+OCR_TIMEOUT = 120
+# How a file was read; "skip" means OCR was wanted but couldn't run.
+SKIPPED = "skip"
 _ISSUE = re.compile(r"\b(?:issue|no\.?|number|nr\.?|vol\.?\s*\d+\s*no\.?)\s*#?\s*(\d{1,4})\b", re.I)
 
 
-def ocr_engine(model_dir: Path | None = None) -> tuple[str, Path, Path] | None:
-    """(program, detection model, recognition model), or None when OCR can't
-    run here: ocrs isn't installed or a model file is missing."""
-    program = shutil.which("ocrs")
-    folder = model_dir or MODEL_DIR
-    detect, recognise = folder / DETECT_MODEL, folder / RECOGNISE_MODEL
-    if not program or not detect.is_file() or not recognise.is_file():
+def ocr_engine() -> list[str] | None:
+    """The command that reads one picture (the picture's path goes last), or
+    None when OCR can't run here: RapidOCR, onnxruntime or a model is missing."""
+    if ocrworker.models() is None:
         return None
-    return program, detect, recognise
+    return [sys.executable, "-m", "glossbox.metadata.ocrworker"]
 
 
 def pdf_text(path: Path, pages: int = PAGES) -> str:
@@ -80,66 +79,62 @@ _missing_logged = False
 
 def missing_text() -> str:
     return (
-        f"Reading scanned covers (OCR) is on, but ocrs or its models ({MODEL_DIR}/"
-        f"{DETECT_MODEL}, {RECOGNISE_MODEL}) are missing, so OCR is skipped"
+        "Reading scanned covers (OCR) is on, but RapidOCR, onnxruntime or their "
+        "models are missing, so OCR is skipped"
     )
 
 
-def ocr_text(path: Path) -> str:
+def ocr_text(path: Path) -> str | None:
+    """The words OCR read ("" when it read none), or None when it couldn't run."""
     global _missing_logged
-    engine = ocr_engine()
-    if not engine:
+    command = ocr_engine()
+    if not command:
         if not _missing_logged:
             log.warning(missing_text())
             _missing_logged = True
-        return ""
-    program, detect, recognise = engine
+        return None
     try:
         image = render_pdf_page(path, 0, OCR_WIDTH)
-    except Exception:  # noqa: BLE001 - a bad page just means no OCR
+    except Exception:  # noqa: BLE001 - a page that won't render has no words to read
         return ""
     with tempfile.TemporaryDirectory(prefix="glossbox-ocr-") as tmp:
         picture = Path(tmp) / "cover.png"
         image.save(picture)
         try:
             done = subprocess.run(  # noqa: S603 - fixed program and arguments
-                [
-                    program,
-                    "--detect-model",
-                    str(detect),
-                    "--rec-model",
-                    str(recognise),
-                    str(picture),
-                ],
+                [*command, str(picture)],
                 capture_output=True,
                 timeout=OCR_TIMEOUT,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             log.warning("OCR of %s failed: %s", path.name, exc)
-            return ""
+            return None
     if done.returncode != 0:
         error = done.stderr.decode("utf-8", "replace").strip().splitlines()
         if done.returncode == -9:  # SIGKILL: usually the container's memory limit
-            reason = "ocrs was killed, most likely out of memory (raise GLOSSBOX_MEMORY_LIMIT)"
+            reason = "OCR was killed, most likely out of memory (raise GLOSSBOX_MEMORY_LIMIT)"
         else:
             reason = error[-1] if error else f"exit code {done.returncode}"
         log.warning("OCR of %s failed: %s", path.name, reason)
-        return ""
+        return None
     return done.stdout.decode("utf-8", "replace")
 
 
 def read(path: Path, ocr: bool) -> tuple[str, str]:
-    """(method, text): "pdf" text, "ocr" text, or ("none", "")."""
+    """(method, text): "pdf" text, "ocr" text, ("none", "") when there are no
+    words, or ("skip", "") when OCR was wanted but couldn't run."""
     if path.suffix.lower() != ".pdf":
         return "none", ""
     text = pdf_text(path)
     if len(text.strip()) >= MIN_TEXT:
         return "pdf", text[:20000]
     if ocr:
-        text = ocr_text(path)
-        if text.strip():
-            return "ocr", text[:20000]
+        found = ocr_text(path)
+        if found is None:
+            return SKIPPED, ""
+        if found.strip():
+            return "ocr", found[:20000]
     return "none", ""
 
 
@@ -174,6 +169,8 @@ def cached(conn: sqlite3.Connection, item_id: int) -> tuple[str, str] | None:
 
 
 def store(conn: sqlite3.Connection, item_id: int, method: str, text: str) -> None:
+    if method == SKIPPED:  # OCR couldn't run: read the file again next time
+        return
     conn.execute(
         "INSERT INTO item_text (item_id, method, text) VALUES (?, ?, ?) "
         "ON CONFLICT (item_id) DO UPDATE SET method = excluded.method, text = excluded.text, "

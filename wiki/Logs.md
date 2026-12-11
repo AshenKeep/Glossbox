@@ -23,11 +23,11 @@ Glossbox writes readable logs to the `logs` folder next to your compose file
 
 **Checking OCR and memory.** At start Glossbox logs the container's memory and
 CPU limits (`Container resources: ...`), warns when memory is below the
-recommendation, and warns when OCR is on but ocrs or its models are missing.
+recommendation, and warns when OCR is on but RapidOCR or its models are missing.
 Each OCR logs the file, how long it took and the date it found, e.g.
 `Read the cover of Time/1999/Time.pdf with OCR in 4.2s: found 1999-09`. A
-failed OCR is a warning with ocrs's own error; if ocrs was killed (usually by
-the memory limit) it says "most likely out of memory". If the whole container
+failed OCR is a warning with the OCR worker's own error; if it was killed
+(usually by the memory limit) it says "most likely out of memory". If the whole container
 runs out of memory, Docker stops it before Glossbox can log anything and it
 restarts; to check after an unexpected restart:
 

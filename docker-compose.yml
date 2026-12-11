@@ -22,7 +22,7 @@
 
 services:
   glossbox:
-    image: ghcr.io/ashenkeep/glossbox:0.3.3
+    image: ghcr.io/ashenkeep/glossbox:0.3.4
     container_name: glossbox
     restart: unless-stopped
     # Memory and CPU caps, set in .env. 1 GB of memory is the minimum; 2 GB

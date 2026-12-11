@@ -890,6 +890,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         series: str = "",
         issue: str = "",
         year: str = "",
+        month: str | None = None,
         source: list[str] = Query(default=[]),  # noqa: B008
     ) -> HTMLResponse:
         item = get_item(item_id)
@@ -899,7 +900,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             series=series.strip(),
             issue=issue.strip(),
             year=_int_or_none(year.strip()),
-            month=item.get("month"),
+            month=_month_or(month, item.get("month")),
             kind=lib["kind"],
         )
         metadata.fill_from_cover(item, query)
@@ -1034,12 +1035,21 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
         except ValueError:
             return None
 
+    def _month_or(value: str | None, fallback: int | None) -> int | None:
+        """The month picked on a Match form (empty = any month); when the form
+        didn't send one, the issue's own month."""
+        if value is None:
+            return fallback
+        month = _int_or_none(value.strip())
+        return month if month is not None and 1 <= month <= 12 else None
+
     @app.get("/item/{item_id}/metadata", response_class=HTMLResponse, include_in_schema=False)
     def item_metadata(
         item_id: int,
         series: str | None = None,
         issue: str | None = None,
         year: str | None = None,
+        month: str | None = None,
         source: list[str] = Query(default=[]),  # noqa: B008
         go: str | None = None,
     ) -> Response:
@@ -1050,6 +1060,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             "series": (item.get("series") or item.get("title") or "") if series is None else series,
             "issue": (item.get("issue") or "") if issue is None else issue,
             "year": str(item.get("year") or "") if year is None else year,
+            "month": str(item.get("month") or "") if month is None else month,
         }
         picked = source or [s.name for s in sources if s.ready and s.issue_level]
         results, errors = None, {}
@@ -1058,7 +1069,7 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
                 series=form["series"].strip(),
                 issue=form["issue"].strip(),
                 year=_int_or_none(form["year"].strip()),
-                month=item.get("month"),
+                month=_month_or(form["month"], None),
                 kind=lib["kind"],
             )
             metadata.fill_from_cover(item, search_query)
@@ -1237,12 +1248,13 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             note = "Reading scanned covers (OCR) is off (GLOSSBOX_METADATA_OCR=false)."
         elif not ocr_engine():
             note = (
-                "Reading scanned covers (OCR) is on, but ocrs or its models aren't installed here."
+                "Reading scanned covers (OCR) is on, but RapidOCR or its models "
+                "aren't installed here."
             )
         else:
             note = (
                 "Magazines without a date in their name: the date is read from the text inside "
-                "the PDF, or from a scanned cover with OCR (ocrs)."
+                "the PDF, or from a scanned cover with OCR (RapidOCR)."
             )
         note += f" Container: {limits}."
         if warning:

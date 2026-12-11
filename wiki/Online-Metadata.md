@@ -57,10 +57,24 @@ result, and a record that only has a year (the Internet Archive often dates a
 whole year as 1 January) can't be the automatic match for a monthly issue.
 When a magazine's file name has no month, Glossbox reads the date from the
 text inside the PDF (most digital magazines have it on the cover), and for
-scans with no text, from the cover picture with OCR (ocrs, included in
-the image; turn off with `GLOSSBOX_METADATA_OCR=false`). What's read is kept,
-so each file is read once, and it only guides the search; it isn't saved as
-the issue's date unless a match says so.
+scans with no text, from the cover picture with OCR (RapidOCR, included in
+the image; turn off with `GLOSSBOX_METADATA_OCR=false`). It reads dates set
+over a photo, such as "JANUARY/FEBRUARY 2013" in a masthead. A double issue
+counts as its first month (January here), the way catalogues list it. What's
+read is kept, so each file is read once, and it only guides the search; it
+isn't saved as the issue's date unless a match says so. If OCR couldn't run
+(not installed, failed or out of memory), nothing is kept and the file is
+read again next time.
+
+**OCR stays on your server.** The OCR models come inside the image, so nothing
+is downloaded, and the usage telemetry built into onnxruntime (the engine that
+runs the models) is switched off. Each cover is read in a separate short
+process (about 600 MB of memory while it runs, freed straight after).
+
+**The Match tab's Month box.** For magazines, the Match tab and the Find
+metadata page have a Month box next to Year. It is filled in from the file
+name (for example `Title - 2013-05` gives May), and the search uses whatever
+it shows; pick **Any** to search the whole year.
 
 **Covers are compared.** When results are close, or to double-check a
 magazine match, Glossbox fetches the best results' cover pictures and compares

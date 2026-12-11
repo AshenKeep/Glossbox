@@ -59,21 +59,26 @@ _COMIC = re.compile(
 )
 
 
+_MONTH_WORDS = "|".join(sorted(_MONTHS, key=len, reverse=True))
+# "May 2012", "Sept. 1999", "2012 May". A double issue ("January/February 2013",
+# "Jan-Feb 2013", "July & August 2012") counts as its first month, the way
+# catalogues list it.
 _MONTH_NAME = re.compile(
-    r"\b(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?[\s,_-]*((?:19|20)\d{2})\b"
-    r"|\b((?:19|20)\d{2})[\s,_-]+(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\b",
+    rf"\b(?P<m1>{_MONTH_WORDS})\.?(?:\s*[/&+-]\s*(?:{_MONTH_WORDS})\.?)?[\s,_-]*(?P<y1>(?:19|20)\d{{2}})\b"
+    rf"|\b(?P<y2>(?:19|20)\d{{2}})[\s,_-]+(?P<m2>{_MONTH_WORDS})\b",
     re.IGNORECASE,
 )
 
 
 def month_year(text: str) -> tuple[int, int] | None:
-    """(year, month) from "May 2012", "Sept. 1999" or "2012 May"."""
+    """(year, month) from "May 2012", "Sept. 1999", "2012 May", or the first
+    month of a double issue ("January/February 2013")."""
     match = _MONTH_NAME.search(text or "")
     if not match:
         return None
-    if match.group(1):
-        return int(match.group(2)), _MONTHS[match.group(1).lower()]
-    return int(match.group(3)), _MONTHS[match.group(4).lower()]
+    if match.group("m1"):
+        return int(match.group("y1")), _MONTHS[match.group("m1").lower()]
+    return int(match.group("y2")), _MONTHS[match.group("m2").lower()]
 
 
 def _strip_dates(text: str) -> str:

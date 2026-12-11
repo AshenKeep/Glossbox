@@ -221,6 +221,12 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX reading_progress_item ON reading_progress (item_id);
     """,
+    # v9: OCR moved from ocrs to RapidOCR, which reads photo covers far better.
+    # Forget what OCR read (or failed to read) before, so scanned covers are
+    # read once more with the new engine. Text from inside PDFs is kept.
+    """
+    DELETE FROM item_text WHERE method IN ('ocr', 'none');
+    """,
 ]
 
 

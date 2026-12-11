@@ -214,21 +214,29 @@ three when nothing is certain but the best scores 50+, and re-checks a
 magazine's certain match. `metadata/covertext.py` fills a missing year/month
 (and issue) for magazine PDFs from the text of the first two pages
 (pypdfium2), or, with no text, from OCR of page one rendered 1600 px wide
-with ocrs (`ocrs --detect-model /opt/ocrs/text-detection.onnx --rec-model
-/opt/ocrs/text-recognition.onnx <png>`, 90 s limit; the model paths are always
-given, so ocrs never downloads anything). `covertext.ocr_engine()` returns
-None, and OCR is skipped, when the program or a model file is missing. Dates
-in other years than the folder's are ignored. Results are kept in `item_text`
-(migration v7).
+and read by `python -m glossbox.metadata.ocrworker <png>` in a subprocess
+(120 s limit). The worker runs RapidOCR (PP-OCRv6 small detection and
+recognition plus the mobile direction classifier, all shipped inside the
+`rapidocr` wheel) on onnxruntime, passing every model by file path so RapidOCR
+never downloads anything; it sets `ORT_DISABLE_TELEMETRY=1` before importing
+onnxruntime and calls `onnxruntime.disable_telemetry_events()`. A subprocess
+keeps the ~600 MB the models use while working out of the server, and an OOM
+kill ends only the worker. `covertext.ocr_engine()` returns the worker
+command, or None (OCR skipped) when rapidocr, onnxruntime or a model file is
+missing. Dates in other years than the folder's are ignored; a double issue
+("January/February") counts as its first month (`pathhints.month_year`).
+Results are kept in `item_text` (migration v7); `read()` returns `"skip"` when
+OCR was wanted but couldn't run, and `store()` never keeps that, so the file
+is read again later. Migration v9 deleted the `ocr` and `none` rows left by
+the earlier ocrs engine so those covers are read again.
 
-**OCR in the image.** The Dockerfile has a build stage
-(`rust:<pinned>-slim-trixie`) that runs `cargo install ocrs-cli --version
-<pinned> --locked`; only the `ocrs` binary is copied into the final image. The
-two models are added with `ADD --checksum=sha256:...` from a fixed Hugging
-Face commit, then `/opt/ocrs` is set to 755 (ADD's `--chmod` also applies to
-the folder it creates). `docker/ocr-selftest.py` runs during the build, as the
-`glossbox` user (bind-mounted, not copied in): it draws "MAY 2012" and fails
-the build unless ocrs reads it back.
+**OCR in the image.** `rapidocr`, `onnxruntime` and their dependencies are
+pinned in `requirements.txt` (they also form the optional `ocr` extra in
+`pyproject.toml`); `libstdc++6` is installed for onnxruntime and OpenCV. The
+image sets `ORT_DISABLE_TELEMETRY=1`. `docker/ocr-selftest.py` runs during the
+build with `--network=none`, as the `glossbox` user (bind-mounted, not copied
+in): it draws "MAY 2012", runs the worker, and fails the build unless it reads
+it back, or if onnxruntime mentions telemetry on stderr.
 
 **Container limits.** `docker-compose.yml` sets `mem_limit` and `cpus` from
 `GLOSSBOX_MEMORY_LIMIT` / `GLOSSBOX_CPU_LIMIT`. `resources.py` reads them back
@@ -237,7 +245,7 @@ them at `serve` start, warns below 1 GB (2 GB with OCR on), and Admin →
 Metadata shows them. `serve` also warns when OCR is on but
 `covertext.ocr_engine()` is None, and `ocr_text` logs that once per process.
 `Metadata.cover_words` logs each fresh OCR with its duration and the date
-`covertext.hints` found; an ocrs exit by SIGKILL (-9) is reported as "most
+`covertext.hints` found; a worker exit by SIGKILL (-9) is reported as "most
 likely out of memory".
 
 ## Online metadata

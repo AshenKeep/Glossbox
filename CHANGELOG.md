@@ -4,6 +4,45 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.4] - 2026-12-11
+
+### Changed
+- **OCR now uses RapidOCR instead of ocrs.** ocrs found almost no text on
+  photo covers (one real cover gave a handful of stray letters); RapidOCR,
+  which runs PaddleOCR's PP-OCR models, reads the same cover's
+  "JANUARY/FEBRUARY 2013" and every cover line. The models ship inside the
+  package, so nothing is downloaded when Glossbox runs. Each cover is read in
+  a separate short process (about 600 MB while it works, freed straight
+  after), so running out of memory can only stop that process, never
+  Glossbox. The image no longer builds ocrs from Rust source; it is about
+  300 MB bigger (onnxruntime and OpenCV).
+- **onnxruntime's telemetry is switched off.** Microsoft's onnxruntime builds
+  set up usage telemetry on Linux too; Glossbox sets `ORT_DISABLE_TELEMETRY=1`
+  (in the image and in the OCR process itself) and turns its events off. The
+  image build fails if telemetry shows up again.
+- Covers already read by ocrs are read once more with RapidOCR (database
+  update v9). Text read from inside PDFs is kept.
+
+### Added
+- **Month box on the Match tab** and the Find metadata page, for magazines.
+  It's filled in from the file name (`Title - 2013-05` gives May) and the
+  search uses what it shows; **Any** searches the whole year. Before, the
+  month was used without being shown, so the form looked empty.
+
+### Fixed
+- A double issue ("January/February 2013", "Jan-Feb", "July & August") now
+  counts as its first month, the way catalogues list it, instead of the
+  second, in file names, folder names and on covers.
+- When OCR was wanted but couldn't run (not installed, failed, out of memory),
+  the cover was remembered as having no text and never read again. Now
+  nothing is kept and it's read next time.
+
+### Documentation
+- Wiki pages Online Metadata, Configuration and Logs, `.env.example` and
+  `docs/architecture.md` describe RapidOCR, the telemetry switch, the Month
+  box and double issues. `third_party/ocr-models.txt` lists the OCR licences
+  (Apache 2.0 models and code, MIT onnxruntime).
+
 ## [0.3.3] - 2026-12-11
 
 ### Changed

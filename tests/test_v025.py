@@ -180,7 +180,7 @@ def test_hints_ignore_other_years_and_find_issue_numbers():
     assert covertext.hints(text, 2012) == {"year": 2012, "month": 5, "issue": "145"}
 
 
-@pytest.mark.skipif(not covertext.ocr_engine(), reason="ocrs and its models are not installed here")
+@pytest.mark.skipif(not covertext.ocr_engine(), reason="RapidOCR is not installed here")
 def test_ocr_reads_a_scanned_cover(tmp_path):
     pdf = scanned_pdf(tmp_path / "scan.pdf", "MAY 2012")
     assert covertext.pdf_text(pdf).strip() == ""
@@ -189,58 +189,74 @@ def test_ocr_reads_a_scanned_cover(tmp_path):
     assert covertext.read(pdf, ocr=False) == ("none", "")
 
 
-def fake_ocrs(tmp_path: Path, monkeypatch, script: str) -> Path:
-    """An "ocrs" program on PATH plus two model files, so the OCR code runs
-    without the real engine."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    program = bin_dir / "ocrs"
+def fake_ocr(tmp_path: Path, monkeypatch, script: str) -> Path:
+    """A stand-in OCR worker (a shell script), so the OCR code runs without
+    the real engine. Returns where the script can write what it was given."""
+    program = tmp_path / "fake-ocr"
     program.write_text("#!/bin/sh\n" + script)
     program.chmod(0o755)
-    models = tmp_path / "models"
-    models.mkdir()
-    (models / covertext.DETECT_MODEL).write_bytes(b"model")
-    (models / covertext.RECOGNISE_MODEL).write_bytes(b"model")
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
-    monkeypatch.setattr(covertext, "MODEL_DIR", models)
+    monkeypatch.setattr(covertext, "ocr_engine", lambda: [str(program)])
     return tmp_path / "args.txt"
 
 
-def test_ocr_gives_ocrs_the_model_files_and_reads_its_output(tmp_path, monkeypatch):
-    args = fake_ocrs(tmp_path, monkeypatch, f'echo "$@" > {tmp_path}/args.txt\necho "MAY 2012"\n')
+def test_ocr_gives_the_worker_the_rendered_cover_and_reads_its_output(tmp_path, monkeypatch):
+    args = fake_ocr(tmp_path, monkeypatch, f'echo "$@" > {tmp_path}/args.txt\necho "MAY 2012"\n')
     pdf = scanned_pdf(tmp_path / "scan.pdf", "MAY 2012")
     method, text = covertext.read(pdf, ocr=True)
     assert method == "ocr" and "MAY 2012" in text
-    passed = args.read_text().split()
-    assert passed[0] == "--detect-model" and passed[1].endswith(covertext.DETECT_MODEL)
-    assert passed[2] == "--rec-model" and passed[3].endswith(covertext.RECOGNISE_MODEL)
-    assert passed[4].endswith(".png")
+    assert args.read_text().split()[-1].endswith(".png")
 
 
-def test_ocr_failure_or_missing_models_give_no_text(tmp_path, monkeypatch, caplog):
-    fake_ocrs(tmp_path, monkeypatch, "echo broken >&2\nexit 1\n")
-    pdf = scanned_pdf(tmp_path / "scan.pdf", "MAY 2012")
-    assert covertext.read(pdf, ocr=True) == ("none", "")
-    assert "OCR of scan.pdf failed: broken" in caplog.text
-    (covertext.MODEL_DIR / covertext.RECOGNISE_MODEL).unlink()
+def test_ocr_engine_is_the_worker_when_its_models_are_there(monkeypatch, tmp_path):
+    from glossbox.metadata import ocrworker
+
+    monkeypatch.setattr(ocrworker, "models", lambda: None)
     assert covertext.ocr_engine() is None
+    monkeypatch.setattr(ocrworker, "models", lambda: {"Det": tmp_path})
+    command = covertext.ocr_engine()
+    assert command[1:] == ["-m", "glossbox.metadata.ocrworker"]
+
+
+def test_ocr_failure_or_missing_engine_is_skipped_not_kept(tmp_path, monkeypatch, caplog):
+    fake_ocr(tmp_path, monkeypatch, "echo broken >&2\nexit 1\n")
+    pdf = scanned_pdf(tmp_path / "scan.pdf", "MAY 2012")
+    assert covertext.read(pdf, ocr=True) == (covertext.SKIPPED, "")
+    assert "OCR of scan.pdf failed: broken" in caplog.text
+    monkeypatch.setattr(covertext, "ocr_engine", lambda: None)
     monkeypatch.setattr(covertext, "_missing_logged", False)
     caplog.clear()
-    covertext.read(pdf, ocr=True)
+    assert covertext.read(pdf, ocr=True) == (covertext.SKIPPED, "")
     covertext.read(pdf, ocr=True)
     assert caplog.text.count("are missing, so OCR is skipped") == 1  # once, not per file
 
 
-def test_ocr_killed_says_out_of_memory(tmp_path, monkeypatch, caplog):
-    fake_ocrs(tmp_path, monkeypatch, "kill -9 $$\n")
+def test_a_cover_ocr_finds_no_words_on_is_kept_as_none(tmp_path, monkeypatch):
+    fake_ocr(tmp_path, monkeypatch, "exit 0\n")
     pdf = scanned_pdf(tmp_path / "scan.pdf", "MAY 2012")
     assert covertext.read(pdf, ocr=True) == ("none", "")
+
+
+def test_ocr_killed_says_out_of_memory(tmp_path, monkeypatch, caplog):
+    fake_ocr(tmp_path, monkeypatch, "kill -9 $$\n")
+    pdf = scanned_pdf(tmp_path / "scan.pdf", "MAY 2012")
+    assert covertext.read(pdf, ocr=True) == (covertext.SKIPPED, "")
     assert "most likely out of memory" in caplog.text
+
+
+def test_a_skipped_cover_is_read_again_next_time(mags, tmp_path, monkeypatch):
+    esq = item(mags, "Esquire")
+    monkeypatch.setattr(covertext, "ocr_engine", lambda: None)
+    assert Metadata(mags).cover_words(esq)[0] == covertext.SKIPPED
+    conn = db.connect(mags.db_path)
+    assert covertext.cached(conn, esq["id"]) is None  # nothing kept
+    conn.close()
+    fake_ocr(tmp_path, monkeypatch, 'echo "THE MAY 2012 ISSUE"\n')
+    assert Metadata(mags).cover_words(esq)[0] == "ocr"
 
 
 def test_ocr_log_says_how_long_and_what_it_found(mags, tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO", logger="glossbox.metadata")
-    fake_ocrs(tmp_path, monkeypatch, 'echo "THE MAY 2012 ISSUE"\n')
+    fake_ocr(tmp_path, monkeypatch, 'echo "THE MAY 2012 ISSUE"\n')
     esq = item(mags, "Esquire")
     assert covertext.pdf_text(mags.libraries[0].path / esq["rel_path"]).strip() == ""
     assert Metadata(mags).cover_words(esq)[0] == "ocr"
@@ -251,7 +267,7 @@ def test_ocr_log_says_how_long_and_what_it_found(mags, tmp_path, monkeypatch, ca
 def test_start_up_warns_when_ocr_is_missing(mags, tmp_path, monkeypatch, caplog):
     from glossbox import cli
 
-    monkeypatch.setattr(covertext, "MODEL_DIR", tmp_path / "nowhere")
+    monkeypatch.setattr(covertext, "ocr_engine", lambda: None)
     monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
     cli.cmd_serve(mags, None)
     assert "are missing, so OCR is skipped" in caplog.text

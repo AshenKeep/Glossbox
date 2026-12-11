@@ -3,6 +3,7 @@ Admin → Metadata (sources, library settings, review list)."""
 
 from __future__ import annotations
 
+import calendar
 import json
 from urllib.parse import urlencode
 
@@ -117,6 +118,22 @@ def _links_card(
 # -- Find metadata (one issue) -------------------------------------------------
 
 
+def month_field(value: object, kind: str) -> str:
+    """The Month box on a Match form, for magazines (their issues go by month;
+    a file named "Title - 2013-05" fills it in). Empty for other libraries."""
+    if kind != "magazine":
+        return ""
+    try:
+        current = int(str(value)) if value not in (None, "") else 0
+    except ValueError:
+        current = 0
+    options = "<option value=''>Any</option>" + "".join(
+        f"<option value={m}{' selected' if m == current else ''}>{calendar.month_name[m]}</option>"
+        for m in range(1, 13)
+    )
+    return f"<label>Month<select name=month>{options}</select></label>"
+
+
 def item_page(
     item: dict,
     lib: dict,
@@ -185,6 +202,7 @@ def item_page(
       <label>Series or title<input name=series value='{e(form.get("series", ""))}'></label>
       <label>Issue<input name=issue value='{e(form.get("issue", ""))}' size=6></label>
       <label>Year<input name=year value='{e(form.get("year", ""))}' size=6 inputmode=numeric></label>
+      {month_field(form.get("month"), lib["kind"])}
     </div>
     <div class=meta-sources>{checks}</div>
     <div><button class='btn primary' type=submit name=go value=1>Search</button>

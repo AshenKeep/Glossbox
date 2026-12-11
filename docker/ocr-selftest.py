@@ -1,7 +1,9 @@
-"""Run while the image is built (see the Dockerfile): checks that ocrs and its
-two model files are in place and actually read text. The build stops if not."""
+"""Run while the image is built (see the Dockerfile): checks that RapidOCR,
+onnxruntime and the models are in place and actually read text, the same way
+Glossbox runs OCR (a separate worker process), and that onnxruntime's
+telemetry stays off. The build stops if not."""
 
-import subprocess  # noqa: S404 - runs ocrs with fixed arguments
+import subprocess  # noqa: S404 - runs Glossbox's OCR worker with fixed arguments
 import sys
 import tempfile
 from pathlib import Path
@@ -10,10 +12,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 from glossbox.metadata.covertext import ocr_engine
 
-engine = ocr_engine()
-if not engine:
-    sys.exit("OCR self-test: ocrs or a model file is missing")
-program, detect, recognise = engine
+command = ocr_engine()
+if not command:
+    sys.exit("OCR self-test: RapidOCR, onnxruntime or a model file is missing")
 
 with tempfile.TemporaryDirectory() as tmp:
     picture = Path(tmp) / "test.png"
@@ -23,13 +24,16 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     image.save(picture)
     done = subprocess.run(  # noqa: S603 - fixed program and arguments
-        [program, "--detect-model", str(detect), "--rec-model", str(recognise), str(picture)],
+        [*command, str(picture)],
         capture_output=True,
-        timeout=120,
+        timeout=300,
         check=False,
     )
 
 text = done.stdout.decode("utf-8", "replace")
+errors = done.stderr.decode("utf-8", "replace")
+if "telemetry" in errors.lower():
+    sys.exit(f"OCR self-test: onnxruntime telemetry is still on: {errors.strip()!r}")
 if done.returncode != 0 or "2012" not in text:
     sys.exit(
         f"OCR self-test failed (exit {done.returncode}): "

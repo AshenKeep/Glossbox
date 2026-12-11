@@ -13,7 +13,13 @@ from urllib.parse import urlencode
 from glossbox import auth
 from glossbox.layout import e
 from glossbox.metadata.base import Candidate, Source
-from glossbox.metadatapages import _candidate_row, _links_card, _post_button, _source_note
+from glossbox.metadatapages import (
+    _candidate_row,
+    _links_card,
+    _post_button,
+    _source_note,
+    month_field,
+)
 
 EDIT_FIELDS = (
     ("title", "Title", "wide"),
@@ -212,6 +218,7 @@ def match_tab(
     <label>Series or title<input name=series value='{e(item.get("series") or item.get("title") or "")}'></label>
     <label>Issue<input name=issue value='{e(item.get("issue") or "")}' size=6></label>
     <label>Year<input name=year value='{e(item.get("year") or "")}' size=6 inputmode=numeric></label>
+    {month_field(item.get("month"), lib["kind"])}
     <button class='btn primary' type=submit>Search</button>
   </div>
   <div class=meta-sources-inline>{checks}</div>

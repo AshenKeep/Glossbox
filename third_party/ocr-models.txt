@@ -1,0 +1,25 @@
+OCR used by Glossbox
+====================
+
+Glossbox reads the date off scanned magazine covers with RapidOCR, installed
+as a Python package (pinned in requirements.txt):
+
+  rapidocr      https://github.com/RapidAI/RapidOCR
+                Apache License 2.0
+  onnxruntime   https://github.com/microsoft/onnxruntime
+                MIT License
+
+The models RapidOCR uses come inside the rapidocr package, unchanged:
+
+  PP-OCRv6_det_small.onnx               text detection
+  PP-OCRv6_rec_small.onnx               text recognition
+  ch_ppocr_mobile_v2.0_cls_mobile.onnx  text direction
+
+They are converted from PaddleOCR's PP-OCR models
+(https://github.com/PaddlePaddle/PaddleOCR). Copyright in the model weights is
+held by Baidu and/or the PaddleOCR rights holders; they are distributed under
+the Apache License 2.0. The package's own LICENSE and MODEL_LICENSES.md are
+installed with it, in the rapidocr-*.dist-info folder in site-packages.
+
+Glossbox gives each model by its file path, so nothing is downloaded when it
+runs.

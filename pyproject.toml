@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glossbox"
-version = "0.3.3"
+version = "0.3.4"
 description = "Magazine-first library server with OPDS support"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx2", "ruff"]
+ocr = ["rapidocr", "onnxruntime"]
 
 [project.scripts]
 glossbox = "glossbox.cli:main"

@@ -25,7 +25,7 @@ explanation.
 | `GLOSSBOX_RECOVERY` | `false` | `true` + restart prints a one-time owner password reset link to the console (see [Forgotten owner password](Users-and-Sign-in#forgotten-owner-password)) |
 | `GLOSSBOX_TRUSTED_PROXIES` | *(empty)* | Address(es) of your reverse proxy, comma-separated (or `*`). Glossbox then believes its `X-Forwarded-For` / `-Proto` headers, so it sees each visitor's real address (for the sign-in slow-down) and that the connection is HTTPS (sign-in cookies are then sent only over HTTPS) |
 | `GLOSSBOX_METADATA_SOURCES` | all six | Online sources that may be used, comma-separated: `metron`, `comicvine`, `gcd`, `wikidata`, `internetarchive`, `googlebooks` |
-| `GLOSSBOX_METADATA_OCR` | `true` | When matching a magazine with no date in its name or PDF text, read the date off its cover with OCR (ocrs). `false` = never. Give the container 2 GB of memory with this on (see [below](#settings-for-docker-compose-port-memory-and-cpu)) |
+| `GLOSSBOX_METADATA_OCR` | `true` | When matching a magazine with no date in its name or PDF text, read the date off its cover with OCR (RapidOCR, runs offline). `false` = never. Give the container 2 GB of memory with this on (see [below](#settings-for-docker-compose-port-memory-and-cpu)) |
 | `GLOSSBOX_METADATA_AUTO` | `true` | Match new files automatically (certain matches only). `false` turns it off everywhere; per library on Admin → Metadata |
 | `GLOSSBOX_METRON_API_TOKEN` | *(empty)* | API token from your free Metron account (profile → API Tokens). Needed for Metron |
 | `GLOSSBOX_COMICVINE_API_KEY` | *(empty)* | Your free Comic Vine API key. Needed for Comic Vine |
