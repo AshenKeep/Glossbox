@@ -27,7 +27,20 @@ log = logging.getLogger("glossbox")
 
 # ---- who may open what -----------------------------------------------------------------
 
-PUBLIC = re.compile(r"^/(static/|healthz$|favicon\.ico$|login$|setup$|recover/[^/]+$)")
+PUBLIC = re.compile(
+    r"^/(static/|healthz$|favicon\.ico$|login$|setup$|setup/restore$|recover/[^/]+$)"
+)
+
+# Signed in with HTTP Basic (scripts, and later reading apps), Glossbox is
+# read-only: passwords, accounts, backups and every other change can only be
+# made on the web pages, signed in in a browser. Saving reading progress is the
+# one change allowed, for reading apps; backups can't even be downloaded.
+BASIC_MAY_CHANGE = re.compile(r"^/api/v1/(progress/\d+|items/progress)$")
+BACKUP_PATHS = re.compile(r"^/(backups|api/v1/backups?)(/|$)")
+GUI_ONLY = (
+    "Changes can only be made on Glossbox's web pages, signed in in a browser "
+    "(scripts and apps signed in with a username and password can only read)"
+)
 
 # (methods or None for any, path pattern, need): need is "admin", "edit" or "download".
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
@@ -168,6 +181,11 @@ def install(app: FastAPI, settings: Settings) -> None:
                 here = path + (f"?{request.url.query}" if request.url.query else "")
                 return RedirectResponse(f"/login?next={quote(here, safe='')}", status_code=303)
             return JSONResponse({"detail": "sign in first"}, status_code=401)
+        if user.via == "basic" and (
+            (request.method in _UNSAFE and not BASIC_MAY_CHANGE.search(path))
+            or BACKUP_PATHS.search(path)
+        ):
+            return JSONResponse({"detail": GUI_ONLY}, status_code=403)
         if (
             user.via == "session"
             and request.method in _UNSAFE
@@ -229,7 +247,7 @@ def login_page(next_url: str, error: str = "", note: str = "", username: str = "
     return layout.bare("Sign in", _card("Sign in", body, error=error, note=note))
 
 
-def setup_page(error: str = "", username: str = "") -> str:
+def setup_page(error: str = "", username: str = "", note: str = "") -> str:
     body = f"""
 <p>Welcome. Create the <strong>owner</strong> account: the main admin. Other admins can't
 remove it or change its password. You can add more people afterwards under Admin → Users.</p>
@@ -237,8 +255,37 @@ remove it or change its password. You can add more people afterwards under Admin
   <label>Username<input name=username autocomplete=username value='{e(username)}' required autofocus></label>
   {_password_fields()}
   <button class='btn primary' type=submit>Create the owner and sign in</button>
-</form>"""
-    return layout.bare("Set up Glossbox", _card("Set up Glossbox", body, error=error))
+</form>
+<hr class=auth-sep>
+<h2 class=auth-sub>Moving from another Glossbox?</h2>
+<p class='muted small'>Restore a backup instead (download it from the old server's Backups
+page). Its accounts, settings, matches and reading progress come with it; then sign in
+with an account from it. Your library files aren't in a backup: point this server at the
+same folders.</p>
+<div class=auth-form>
+  <input type=file id=backupfile accept=".zip,application/zip">
+  <button class=btn type=button id=restorebtn disabled>Restore this backup</button>
+  <p class='muted small' id=restoremsg role=status></p>
+</div>
+<script>
+(function () {{
+  const f = document.getElementById('backupfile'), b = document.getElementById('restorebtn');
+  const m = document.getElementById('restoremsg');
+  f.addEventListener('change', function () {{ b.disabled = !f.files.length; }});
+  b.addEventListener('click', async function () {{
+    if (!f.files.length) return;
+    b.disabled = true; m.textContent = 'Uploading and restoring… (a big backup takes a while)';
+    const r = await fetch('/setup/restore', {{ method: 'POST', body: f.files[0],
+      headers: {{ 'Content-Type': 'application/zip' }} }});
+    const d = await r.json().catch(function () {{ return {{}}; }});
+    if (r.ok && d.accounts) {{ location.href = '/login?done=restored'; return; }}
+    if (r.ok) {{ location.href = '/setup?done=restored'; return; }}
+    m.textContent = 'Not restored: ' + (d.detail || r.status);
+    b.disabled = false;
+  }});
+}})();
+</script>"""
+    return layout.bare("Set up Glossbox", _card("Set up Glossbox", body, error=error, note=note))
 
 
 def recover_page(token: str, error: str = "") -> str:
@@ -517,6 +564,7 @@ def register(
         note = {
             "out": "Signed out.",
             "password": "Password set. Sign in with it.",
+            "restored": "Backup restored. Sign in with an account from it.",
         }.get(done, "")
         return HTMLResponse(login_page(_safe_next(next), note=note))
 
@@ -588,14 +636,20 @@ def register(
     # -- first-time setup -----------------------------------------------------------------
 
     @app.get("/setup", response_class=HTMLResponse, include_in_schema=False)
-    def setup_form() -> Response:
+    def setup_form(done: str = "") -> Response:
         conn = connect()
         try:
             if auth.any_users(conn):
                 return RedirectResponse("/login", status_code=303)
         finally:
             conn.close()
-        return HTMLResponse(setup_page())
+        note = (
+            "The backup was restored, but it has no accounts (it was made before "
+            "Glossbox had logins). Create the owner now."
+            if done == "restored"
+            else ""
+        )
+        return HTMLResponse(setup_page(note=note))
 
     @app.post("/setup", include_in_schema=False)
     async def setup(request: Request) -> Response:

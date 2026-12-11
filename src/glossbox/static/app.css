@@ -636,3 +636,6 @@ body.bare { min-height: 100vh; display: grid; place-items: center; }
   margin: 0 auto; box-shadow: 0 0 16px rgba(0, 0, 0, .5); }
 .tile.wide .cover .front img, .tile.wide .cover .front > * { width: 100%; height: 100%; object-fit: cover; }
 .grid.shelf-row .tile img { min-width: 0; max-width: 100%; }
+.auth-sep { border: 0; border-top: 1px solid var(--border); margin: 1.4rem 0 1rem; }
+.auth-sub { font-size: 1rem; margin: 0 0 .4rem; }
+.card-pad { padding: .9rem 1.15rem; }

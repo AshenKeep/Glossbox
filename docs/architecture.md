@@ -390,7 +390,11 @@ keeps `sha256(token)` in `sessions`) or HTTP Basic, then:
    checks a form field instead);
 3. `_RULES` (path + method → `admin`, `edit` or `download`) decides what the
    role and limits allow;
-4. the user is put in `auth.CURRENT` (a context variable) for the request.
+4. a user signed in with HTTP Basic may only read: any POST/PUT/PATCH/DELETE
+   other than `BASIC_MAY_CHANGE` (reading progress), and anything under
+   `BACKUP_PATHS`, answers 403 `GUI_ONLY`, so passwords, accounts, backups and
+   settings change only from a browser session (with its CSRF token);
+5. the user is put in `auth.CURRENT` (a context variable) for the request.
 
 Which issues a user sees is decided in one place, `auth.User`: `access_sql()`
 gives the `AND …` clause (allowed libraries, hidden folder prefixes, age-rating
@@ -444,3 +448,12 @@ with `contents: write`). `tests/test_docs.py` checks the links between pages,
 the README's links into the wiki, the sidebar, and that every `GLOSSBOX_*`
 setting read by `config.py` or `docker-compose.yml` is on the Configuration
 page and in `.env.example`.
+
+Backup uploads (`/api/v1/backups/upload`, and `/setup/restore` while there are
+no accounts, which is in `PUBLIC`) stream the body into a temporary file in
+the backup folder (`backup.upload_target`), then `backup.adopt_upload` runs
+`check_backup` (zip, only `glossbox.db` / `manifest.json` / `covers/` / `art/`,
+schema not newer, CRCs, SQLite header) and renames it to
+`glossbox-backup-<time>-uploaded.zip`. Restoring goes through the same
+`run_restore` as the Restore page (scans paused, safety backup first, then
+migrate and sync libraries).

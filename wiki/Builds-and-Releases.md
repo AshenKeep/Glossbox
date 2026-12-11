@@ -30,3 +30,10 @@ These pages live in the `wiki/` folder of the repository. On every push to
 wiki, so the wiki always matches the code. Edit the files in the repository,
 not on the wiki's website: anything changed there is overwritten by the next
 push.
+
+**First time only:** GitHub creates a wiki's own repository only when a first
+page is saved by hand, and has no way for a workflow to do it. Until then the
+**wiki** job fails with "Wiki not created yet". Open the repository's **Wiki**
+tab, click **Create the first page**, save it with any text, then run the job
+again (**Actions → wiki → Run workflow**). The first run replaces that page
+with these ones.

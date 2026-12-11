@@ -4,7 +4,12 @@ Every path needs signing in except `/login`, `/setup`, `/recover/…`, `/static/
 and `/healthz`. From a browser, sign in on `/login`; changes (POST, PUT,
 DELETE) from a browser session must send the page's token in an
 `X-CSRF-Token` header (the pages do this). Scripts can use HTTP Basic
-(`curl -u name:password …`), which needs no token. Admin pages and
+(`curl -u name:password …`), which needs no token, but **can only read**:
+every change (POST, PUT, DELETE) answers 403 "Changes can only be made on
+Glossbox's web pages", except saving reading progress (`/api/v1/progress/…`
+and `/api/v1/items/progress`), and the backup pages and downloads are refused
+too. Passwords, accounts, backups, scans and settings are changed only on the
+web pages, signed in in a browser. Admin pages and
 `/api/v1/users`, `/api/v1/scan`, `/api/v1/stats`, `/api/v1/metadata`, backups and
 library settings are for admins; editing needs an admin or **Can edit
 metadata**; downloads need **Can download files**.
@@ -59,6 +64,8 @@ metadata**; downloads need **Can download files**.
 | GET | `/api/v1/backups` | List backups (JSON) |
 | POST | `/api/v1/backup` | Make a backup now |
 | POST | `/api/v1/backups/restore` | Restore: JSON `{"file": "...", "confirm": "RESTORE"}` |
+| POST | `/api/v1/backups/upload` | Upload a backup (the request body is the zip). It is checked and kept as `glossbox-backup-<time>-uploaded.zip`; answers `{"file": "…"}` |
+| POST | `/setup/restore` | First-time setup only (no accounts yet): upload and restore a backup (the request body is the zip) |
 | GET/POST | `/login` | Sign in (form: `username`, `password`, `next`) |
 | POST | `/logout` | Sign out (form field `csrf`) |
 | GET/POST | `/setup` | First-time setup: create the owner (only while there are no accounts) |

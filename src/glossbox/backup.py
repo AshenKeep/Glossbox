@@ -10,8 +10,12 @@ A backup is one zip file in GLOSSBOX_BACKUP_DIR (default /backups):
       covers/...       only if GLOSSBOX_BACKUP_INCLUDE_COVERS=true
 
 Covers are left out by default: a rescan rebuilds them, and they can run to
-tens of thousands of files. Users, roles and library access (Step 2) live only
-in the database, which is why the database is the part that matters.
+tens of thousands of files. Accounts, library access and reading progress live
+only in the database, which is why the database is the part that matters.
+
+A backup can also be uploaded (Backups page, or the first-time setup page of a
+new instance): it is checked with check_backup() and kept in the backup folder
+as glossbox-backup-<time>-uploaded.zip before it is restored.
 
 Backups are written under a temporary name and renamed when complete, so a
 half-written file (for example if the NAS drops mid-copy) is never mistaken
@@ -212,6 +216,75 @@ def prune_backups(settings: Settings) -> int:
     return removed
 
 
+MAX_UPLOAD = 4 * 1024**3  # 4 GB: plenty for a database with cover thumbnails
+_MEMBER_FOLDERS = ("covers/", "art/")
+
+
+def check_backup(path: Path, label: str = "") -> dict:
+    """Check a zip is a Glossbox backup this version can restore; return its
+    manifest. Raises BackupError with a plain reason otherwise."""
+    label = label or path.name
+    try:
+        zf = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise BackupError(f"{label} is not a valid zip: {exc}") from exc
+    with zf:
+        names = set(zf.namelist())
+        if "glossbox.db" not in names or "manifest.json" not in names:
+            raise BackupError(f"{label} is not a Glossbox backup (missing glossbox.db or manifest)")
+        strays = [
+            n
+            for n in names
+            if n not in ("glossbox.db", "manifest.json") and not n.startswith(_MEMBER_FOLDERS)
+        ]
+        if strays:
+            raise BackupError(f"{label} has files a Glossbox backup doesn't: {strays[0]!r}")
+        try:
+            manifest = json.loads(zf.read("manifest.json"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise BackupError(f"{label} has an unreadable manifest: {exc}") from exc
+        if manifest.get("schema_version", 0) > len(db.MIGRATIONS):
+            raise BackupError(
+                f"{label} was made by a newer Glossbox (schema "
+                f"v{manifest.get('schema_version')}); upgrade Glossbox before restoring it"
+            )
+        if zf.testzip() is not None:
+            raise BackupError(f"{label} is damaged (CRC check failed)")
+        with zf.open("glossbox.db") as head:
+            if head.read(16) != b"SQLite format 3\x00":
+                raise BackupError(f"{label} doesn't hold a database")
+    return manifest
+
+
+def upload_target(settings: Settings) -> Path:
+    """A temporary file in the backup folder for an upload to be written to."""
+    if not backup_dir_ok(settings):
+        raise BackupError(f"the backup folder {settings.backup_dir} is missing or not writable")
+    fd, tmp_name = tempfile.mkstemp(prefix=".upload-", suffix=".tmp", dir=settings.backup_dir)
+    os.close(fd)
+    return Path(tmp_name)
+
+
+def adopt_upload(settings: Settings, tmp: Path) -> str:
+    """Check an uploaded file (written to `tmp` by the caller) and keep it as
+    glossbox-backup-<time>-uploaded.zip; return that name. The file is
+    deleted if it isn't a Glossbox backup this version can restore."""
+    try:
+        size = tmp.stat().st_size
+        if size == 0:
+            raise BackupError("the uploaded file is empty")
+        if size > MAX_UPLOAD:
+            raise BackupError("the file is larger than 4 GB")
+        check_backup(tmp, "The uploaded file")
+        stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+        name = f"{PREFIX}{stamp}-uploaded{SUFFIX}"
+        tmp.replace(settings.backup_dir / name)
+    finally:
+        tmp.unlink(missing_ok=True)
+    log.info("Backup uploaded: %s (%s)", name, _size(size))
+    return name
+
+
 def restore_backup(settings: Settings, name: str) -> Path:
     """Restore a backup into the config folder. Glossbox must not be running.
 
@@ -220,23 +293,8 @@ def restore_backup(settings: Settings, name: str) -> Path:
     was no database before).
     """
     path = resolve_backup(settings, name)
-    try:
-        zf = zipfile.ZipFile(path)
-    except zipfile.BadZipFile as exc:
-        raise BackupError(f"{name} is not a valid zip: {exc}") from exc
-    with zf:
-        names = set(zf.namelist())
-        if "glossbox.db" not in names or "manifest.json" not in names:
-            raise BackupError(f"{name} is not a Glossbox backup (missing glossbox.db or manifest)")
-        manifest = json.loads(zf.read("manifest.json"))
-        if manifest.get("schema_version", 0) > len(db.MIGRATIONS):
-            raise BackupError(
-                f"{name} was made by a newer Glossbox (schema "
-                f"v{manifest.get('schema_version')}); upgrade Glossbox before restoring it"
-            )
-        if zf.testzip() is not None:
-            raise BackupError(f"{name} is damaged (CRC check failed)")
-
+    manifest = check_backup(path)
+    with zipfile.ZipFile(path) as zf:
         settings.config_dir.mkdir(parents=True, exist_ok=True)
         kept = settings.db_path
         if settings.db_path.exists():

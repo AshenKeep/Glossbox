@@ -46,8 +46,11 @@ other sessions are signed out) and sign out everywhere.
   Behind a reverse proxy, set `GLOSSBOX_TRUSTED_PROXIES` so this counts real
   visitors, not the proxy.
 - Sign-ins, failed sign-ins and account changes are logged (never passwords).
-- Scripts and, later, reading apps can sign in with HTTP Basic (name and
-  password with each request), with the same slow-down.
+- **Account and admin changes only happen on the web pages.** Scripts and,
+  later, reading apps can sign in with HTTP Basic (name and password with each
+  request, same slow-down), but then Glossbox is **read-only**: no passwords,
+  accounts, sign-outs, backups (not even downloading one), scans, settings or
+  edits. Saving reading progress is the only change they may make.
 
 ### Forgotten owner password
 

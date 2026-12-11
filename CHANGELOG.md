@@ -4,18 +4,44 @@ All notable changes to Glossbox are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.3] - 2026-12-11
 
 ### Changed
+- **Scripts and apps can only read.** Signed in with HTTP Basic (a username
+  and password sent with each request), Glossbox now refuses every change
+  with "Changes can only be made on Glossbox's web pages": passwords,
+  accounts, sign-outs, backups (including downloading one), scans, settings
+  and edits. Saving reading progress is the one change still allowed, for
+  reading apps. Everything else is done on the web pages, signed in in a
+  browser.
+
+### Added
+- **Upload a backup** on the Backups page: it's checked (a real Glossbox
+  backup, not from a newer version, not damaged, holding a database), kept in
+  the backup folder as `glossbox-backup-<time>-uploaded.zip`, and its Restore
+  page opens. Invalid files are refused and nothing is kept. Up to 4 GB.
+- **Restore a backup on a new instance's setup page** ("Moving from another
+  Glossbox?"), instead of creating an owner: accounts, settings, matches,
+  edits, pictures and reading progress come across; then sign in with an
+  account from the backup. Only while the new instance has no accounts.
+- Backups are now checked more strictly before any restore: only the files a
+  Glossbox backup holds, and a real database inside.
+
+### Fixed
+- The Backups page's settings box wasn't closed properly, so everything below
+  it sat inside it.
+
+### Documentation
 - **Documentation moved to the [wiki](https://github.com/AshenKeep/glossbox/wiki).**
   The README is now a short overview with a quick start and links. The pages
   live in `wiki/` in the repository, and `.github/workflows/wiki.yml` copies
   them to the GitHub wiki on every push to `main` that changes them, so the
-  wiki always matches the code. A new test checks that every setting is on
-  the wiki's Configuration page and in `.env.example`, and that the wiki's
-  links work.
+  wiki always matches the code. If the wiki hasn't been created yet (GitHub
+  needs a first page saved by hand on the Wiki tab), the job says so and how
+  to fix it instead of failing with a checkout error. A new test checks that
+  every setting is on the wiki's Configuration page and in `.env.example`,
+  and that the wiki's links work.
 
-### Fixed
 - `GLOSSBOX_HOST_PORT` (the port on your server) is now documented.
 - Stale documentation: the reader page said reading position wasn't saved
   (it is, since 0.3.0), and the roadmap still listed editing by hand as to do.

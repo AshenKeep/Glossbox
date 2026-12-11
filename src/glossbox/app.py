@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -1481,11 +1482,9 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             raise HTTPException(status_code=500, detail=backups.last_error or "backup failed")
         return {"file": info.name, "size": info.size}
 
-    @app.post("/api/v1/backups/restore")
-    def backup_restore(body: RestoreRequest) -> dict:
-        name = body.file
-        if body.confirm != "RESTORE":
-            raise HTTPException(status_code=400, detail='confirm must be "RESTORE"')
+    def run_restore(name: str) -> dict:
+        """Restore a backup from the backup folder while Glossbox runs: scans
+        paused, a safety backup of the current state made first."""
         try:
             backup.resolve_backup(settings, name)
         except backup.BackupError as exc:
@@ -1513,13 +1512,76 @@ def create_app(settings: Settings, start_scheduler: bool = True) -> FastAPI:
             try:
                 db.migrate(conn)  # bring an older backup's schema up to date
                 db.sync_libraries(conn, settings.libraries)
+                accounts = auth.any_users(conn)
             finally:
                 conn.close()
             log.warning("Restored backup %s (previous database kept as %s)", name, kept.name)
-            return {"restored": name, "safety_backup": safety.name, "previous_db": kept.name}
+            return {
+                "restored": name,
+                "safety_backup": safety.name,
+                "previous_db": kept.name,
+                "accounts": accounts,
+            }
         finally:
             scanner.resume()
             restore_lock.release()
+
+    async def receive_backup(request: Request) -> str:
+        """Write an uploaded backup (the request body) into the backup folder
+        and check it; return its name."""
+        try:
+            tmp = backup.upload_target(settings)
+        except backup.BackupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        size = 0
+        try:
+            with tmp.open("wb") as out:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > backup.MAX_UPLOAD:
+                        raise HTTPException(status_code=413, detail="the file is larger than 4 GB")
+                    out.write(chunk)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        try:
+            return await run_in_threadpool(backup.adopt_upload, settings, tmp)
+        except backup.BackupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @app.post("/api/v1/backups/restore")
+    def backup_restore(body: RestoreRequest) -> dict:
+        if body.confirm != "RESTORE":
+            raise HTTPException(status_code=400, detail='confirm must be "RESTORE"')
+        return run_restore(body.file)
+
+    @app.post("/api/v1/backups/upload")
+    async def backup_upload(request: Request) -> dict:
+        """Upload a backup file (the request body is the zip). It is checked and
+        kept in the backup folder; restore it from its Restore page."""
+        name = await receive_backup(request)
+        return {"file": name}
+
+    @app.post("/setup/restore", include_in_schema=False)
+    async def setup_restore(request: Request) -> dict:
+        """First-time setup on a new instance: restore an uploaded backup
+        instead of creating an owner. Only while there are no accounts."""
+
+        def has_accounts() -> bool:
+            c = db.connect(settings.db_path)
+            try:
+                return auth.any_users(c)
+            finally:
+                c.close()
+
+        if await run_in_threadpool(has_accounts):
+            raise HTTPException(status_code=403, detail="Glossbox is already set up; sign in")
+        name = await receive_backup(request)
+        if await run_in_threadpool(has_accounts):  # someone set it up meanwhile
+            raise HTTPException(status_code=403, detail="Glossbox is already set up; sign in")
+        result = await run_in_threadpool(run_restore, name)
+        log.warning("First-time setup: restored the uploaded backup %s", name)
+        return result
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> FileResponse:

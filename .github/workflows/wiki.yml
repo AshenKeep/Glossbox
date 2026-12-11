@@ -40,6 +40,17 @@ jobs:
         with:
           path: repo
 
+      - name: Check the wiki has been created
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub only creates <repo>.wiki.git once a first page has been
+          # saved by hand on the Wiki tab; there is no API to do it from here.
+          if ! git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" >/dev/null 2>&1; then
+            echo "::error title=Wiki not created yet::Open https://github.com/${GITHUB_REPOSITORY}/wiki, click 'Create the first page', save it (any text), then re-run this workflow (Actions -> wiki -> Run workflow). That page is replaced by Home on the first run."
+            exit 1
+          fi
+
       - name: Check out the wiki
         uses: actions/checkout@v7
         with:

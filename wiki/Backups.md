@@ -37,6 +37,33 @@ docker compose run --rm glossbox restore <backup-file> --yes  # restore one
 docker compose start glossbox
 ```
 
+**Uploading a backup:** the Backups page has **Upload a backup**: pick a
+backup zip (from this server or another Glossbox). It is checked (a real
+Glossbox backup, not from a newer version, not damaged), kept in the backup
+folder as `glossbox-backup-<time>-uploaded.zip`, and its Restore page opens so
+you can restore it with the usual `RESTORE` confirmation. A file that isn't a
+valid backup is refused and nothing is kept. Up to 4 GB.
+
+**Moving to a new server (or starting over):**
+
+1. On the old server: **Admin → Backups → Back up now**, then **Download** it.
+   <sub>The backup holds accounts, settings, matches, edits, chosen pictures
+   and reading progress. Your library files are not in it.</sub>
+2. Start the new Glossbox with the same library folders in `.env`.
+   <sub>See [Installation](Installation).</sub>
+3. On the new server's first page (the setup page), under **Moving from
+   another Glossbox?**, pick the backup and press **Restore this backup**.
+   <sub>Instead of creating an owner. Only possible while the new server has
+   no accounts.</sub>
+4. Sign in with an account from the old server.
+   <sub>A backup made before 0.3.0 has no accounts: you're asked to create the
+   owner after it's restored.</sub>
+5. Run a scan (**Admin → Status → Scan all**).
+   <sub>Catches up with any files added since the backup.</sub>
+
+Downloading, uploading and restoring backups only works on the web pages,
+signed in as an admin; scripts can't.
+
 **Backups on the NAS:** the end of `docker-compose.yml` has a commented-out
 CIFS volume for this. Uncomment it, point `/backups` at it, and set the
 `NAS_BACKUP_*` values in `.env`. It needs a read-write share, so give it a NAS

@@ -87,7 +87,21 @@ def render_index(
     <tr><td>Cover thumbnails</td><td>{
         "included" if settings.backup_include_covers else "not included (a rescan rebuilds them)"
     }</td></tr>
-  </table>
+  </table></div></div>
+
+  <div class=section-title>Upload a backup</div>
+  <div class=card><div class=card-pad>
+    <p class=muted>A backup downloaded from this or another Glossbox (for example when moving to
+    a new server). It is checked, kept in the backup folder, and then you choose whether to
+    restore it.</p>
+    <div class=toolbar>
+      <input type=file id=upfile accept=".zip,application/zip" {
+        "disabled" if not folder_ok else ""
+    }>
+      <button class="btn" id=up disabled>Upload</button>
+      <span class=muted id=upmsg></span>
+    </div>
+  </div></div>
 
   <div class=section-title>Backups ({len(backups)})</div>
   <div class=card><div class=table-wrap>
@@ -104,6 +118,20 @@ b.addEventListener('click', async () => {
   document.getElementById('msg').textContent =
     r.ok ? 'Done: ' + d.file : 'Failed: ' + (d.detail || r.status);
   setTimeout(() => location.reload(), r.ok ? 800 : 4000);
+});
+const file = document.getElementById('upfile'), up = document.getElementById('up');
+const upmsg = document.getElementById('upmsg');
+file.addEventListener('change', () => { up.disabled = !file.files.length; });
+up.addEventListener('click', async () => {
+  const f = file.files[0];
+  if (!f) return;
+  up.disabled = true; upmsg.textContent = 'Uploading and checking…';
+  const r = await fetch('/api/v1/backups/upload', { method: 'POST', body: f,
+    headers: { 'Content-Type': 'application/zip' } });
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) { location.href = '/backups/restore?file=' + encodeURIComponent(d.file); return; }
+  upmsg.textContent = 'Not uploaded: ' + (d.detail || r.status);
+  up.disabled = false;
 });
 """
     return _page("Backups", version, body, script)

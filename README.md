@@ -34,7 +34,9 @@ will also handle downloads, to replace Pressarr.
   Archive and Google Books, matched by hand or automatically ([Online metadata](https://github.com/AshenKeep/glossbox/wiki/Online-Metadata))
 - **Users:** an owner, admins and users, with per-user libraries, hidden
   folders, age limits and reading progress ([Users and sign-in](https://github.com/AshenKeep/glossbox/wiki/Users-and-Sign-in))
-- Scheduled **backups** with restore, readable **logs** and scan reports
+- Scheduled **backups** with restore, upload and download; a new server can
+  start from an old one's backup ([Backups](https://github.com/AshenKeep/glossbox/wiki/Backups))
+- Readable **logs** and scan reports
 
 ## Quick start (Docker Compose)
 
@@ -45,7 +47,8 @@ will also handle downloads, to replace Pressarr.
 3. `docker compose up -d`
    <sub>Pulls the pinned image from `ghcr.io/ashenkeep/glossbox` and starts it.</sub>
 4. Open `http://<host>:8080/` and create the **owner** account.
-   <sub>The first visit shows the setup page; after that the first library opens.</sub>
+   <sub>The first visit shows the setup page. Moving from another Glossbox?
+   Restore its backup there instead.</sub>
 
 More: [Installation](https://github.com/AshenKeep/glossbox/wiki/Installation) (updating, private images) and
 [Configuration](https://github.com/AshenKeep/glossbox/wiki/Configuration) (every setting).

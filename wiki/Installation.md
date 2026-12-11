@@ -34,6 +34,12 @@ so nothing has to be mounted on the host. If a share fails to mount, check the
 share path and credentials. On some hosts the `cifs-utils` package also needs
 to be installed.
 
+## Moving from another Glossbox
+
+On the first page of a new instance you can restore a backup from your old
+server instead of creating an owner; see [Moving to a new
+server](Backups#moving-to-a-new-server-or-starting-over).
+
 ## Updating
 
 1. Back up first: **Admin → Backups → Back up now**.
